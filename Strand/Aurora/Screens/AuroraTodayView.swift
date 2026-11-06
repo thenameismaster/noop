@@ -911,6 +911,36 @@ struct AuroraTodayView: View {
                     accent: Aurora.accent)
         case .coupled:
             cardRow(.coupled, card: card, value: "", accent: Aurora.statusGood)
+        case .stepsAverage30:
+            RollingStepsAverageCard(day: selectedDayKey)
+        case .coach:
+            Button { router.requestedDestination = .coach } label: {
+                auroraLinkLabel(title: card.title, subtitle: card.subtitle, icon: card.icon)
+            }
+            .buttonStyle(.auroraPress)
+        }
+    }
+
+    /// A plain Aurora row for a card that has no value of its own: Coach (through the shell's sheet) and
+    /// the hosted Stress card (the Stress screen). Aurora has no hourly stress load, so it links out
+    /// rather than drawing an empty chart.
+    private func auroraLinkLabel(title: String, subtitle: String, icon: String) -> some View {
+        AuroraCard(elevation: .base, padding: Aurora.Space.s, radius: Aurora.Radius.m) {
+            HStack(spacing: Aurora.Space.s) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Aurora.accent)
+                    .frame(width: 22)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).auroraCaptionStrong()
+                    Text(subtitle).auroraFootnote().lineLimit(1)
+                }
+                Spacer(minLength: Aurora.Space.xs)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Aurora.textTertiary)
+            }
         }
     }
 
@@ -967,6 +997,13 @@ struct AuroraTodayView: View {
             if let m = hostedSleepModel { HoursVsNeededCard(model: m) } else { hostedPlaceholder(card) }
         case .consistency:
             if let m = hostedSleepModel { ConsistencyCard(model: m) } else { hostedPlaceholder(card) }
+        case .trendHRV, .trendRestingHR, .trendEffort:
+            HostedTrendCard(card: card, days: repo.days, effortScale: effortScale)
+        case .stressToday:
+            NavigationLink(value: TabRoute.stress) {
+                auroraLinkLabel(title: card.title, subtitle: card.origin, icon: card.customizationIcon)
+            }
+            .buttonStyle(.auroraPress)
         }
     }
 
@@ -1129,7 +1166,7 @@ struct AuroraTodayView: View {
         if HostedCardPrefs.decodeEnabled(hostedCardsRaw).contains(where: { $0.origin == sleepOrigin }) {
             let hostedSessions = await repo.allSleepSessions()
             let hostedHabitual = await repo.habitualMidsleepSec()
-            let hostedMotion = await repo.sessionMotions(starts: hostedSessions.map { $0.startTs })
+            let hostedMotion = await repo.sessionMotions(sessions: hostedSessions)
             hostedSleepModel = SleepModel.build(SleepModelInputs(
                 days: repo.days,
                 sleeps: repo.sleeps,

@@ -137,7 +137,7 @@ object LogExport {
             val dynamic = com.noop.testcentre.AndroidDiagnostics.dynamicLines(context)
             val header = buildString {
                 appendLine("NOOP strap log (scheduled debug export)")
-                appendLine("App:     ${BuildConfig.VERSION_NAME} (${BuildConfig.TIER})")
+                appendLine(com.noop.testcentre.AndroidDiagnostics.appIdentityLine)
                 // #453: the rolling BODY is scrubbed by WhoopBleClient.log(), but these HEADER lines never pass
                 // through it - and they carry device ids, which embed a BLE address for a re-added or second
                 // strap. Same redactor, so one export cannot be safe while the other leaks.
@@ -252,7 +252,7 @@ object LogExport {
         val dynamic = com.noop.testcentre.AndroidDiagnostics.dynamicLines(context)
         val header = buildString {
             appendLine("NOOP strap log")
-            appendLine("App:     ${BuildConfig.VERSION_NAME} (${BuildConfig.TIER})")
+            appendLine(com.noop.testcentre.AndroidDiagnostics.appIdentityLine)
             // #453: the rolling BODY is scrubbed by WhoopBleClient.log(), but these HEADER lines never pass
             // through it - and they carry device ids, which embed a BLE address for a re-added or second
             // strap. Same redactor, so one export cannot be safe while the other leaks.
@@ -266,12 +266,11 @@ object LogExport {
 
         // Append the last captured crash (if any) so a device-specific crash like the Insights
         // tab (#224/#267) arrives with its real stack trace instead of being unreachable.
-        val crash = com.noop.CrashCapture.lastCrash(context)
-        val crashSection = if (crash != null) "\n\n${"─".repeat(40)}\nLast crash:\n$crash" else ""
+        val crashText = crashSection(com.noop.CrashCapture.lastCrash(context))
 
         val dir = File(context.cacheDir, "logs").apply { mkdirs() }
         val file = File(dir, "noop-strap-log-${timestamp()}.txt")
-        file.writeText(header + "\n" + body + crashSection)
+        file.writeText(header + "\n" + body + crashText)
         return file
     }
 
@@ -393,6 +392,40 @@ object LogExport {
         encryptedBond = encryptedBond,
         sharingLog = sharingLog,
     )
+
+    /**
+     * The trailing "Last crash" section of a shared strap log, with its PII scrubbed.
+     *
+     * The crash file is written by the uncaught-exception handler, so unlike the rolling body it never
+     * passes through `WhoopBleClient.log()`'s sink — an exception message that names a strap ("no device
+     * FD:..") would carry a real BLE address straight into a public issue, and this is the artifact
+     * people attach to one. Same rule the header lines above already follow (#453): one export cannot
+     * be safe while the other leaks. Pure so the redaction is assertable without a Context.
+     *
+     * A crash record survives updates, so the one printed here is routinely OLDER than the build that
+     * wrote the log. A 25-day-old record from build 382 arrived under a "build 534" header twice in one
+     * week of triage and read as a fresh crash both times. The record carries its own version code and
+     * the header carries the running one, but nothing put the two side by side, so catching it depended
+     * on the reader noticing. When they differ this says so, above the record, before it can alarm.
+     */
+    internal fun crashSection(crash: String?, runningVersionCode: Int = BuildConfig.VERSION_CODE): String {
+        if (crash == null) return ""
+        val stale = crashVersionCode(crash)?.takeIf { it != runningVersionCode }
+        val note = if (stale == null) "" else
+            "NOTE: this crash is from build $stale, not the build that wrote this log ($runningVersionCode).\n"
+        return "\n\n" + "─".repeat(40) + "\nLast crash:\n" + note + com.noop.ble.redactStrapLogPii(crash)
+    }
+
+    /**
+     * The version code out of a crash record's `app:` line (`app:    11.8.0-staging (382) · com.noop…`).
+     *
+     * Null when the record predates that line or is shaped differently: an unreadable record is left
+     * alone rather than guessed at, because a wrong build number in that note would be worse than no
+     * note at all. Pure, so both the match and the refusal to match are assertable.
+     */
+    internal fun crashVersionCode(crash: String): Int? =
+        Regex("^app:\\s+\\S+\\s+\\((\\d+)\\)", RegexOption.MULTILINE)
+            .find(crash)?.groupValues?.get(1)?.toIntOrNull()
 
     /**
      * Whether the on-disk capture holds any frames at all.

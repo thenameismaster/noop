@@ -77,7 +77,10 @@ class SleepStagerTraceTest {
         assertEquals(untraced, traced)
     }
 
-    @Test fun denseNightHasNoSparseBridgeLine() {
+    @Test fun denseNightWithAQualifyingRunHasNoSparseBridgeLine() {
+        // The line follows the bridge being ENABLED, not density: since #1937 a dense night whose runs
+        // are all under minSleepMin enables it too. This night is dense AND its single run clears the
+        // floor, so neither gate opens.
         val start = refMidnight + 2 * 3600
         val dur = 90 * 60
         val lines = ArrayList<String>()
@@ -92,8 +95,8 @@ class SleepStagerTraceTest {
             restorativeSeconds = 4.0 * 3600, needHours = 8.0, consistency = null,
             deepSeconds = 1.0 * 3600, groupFragments = 1, groupInBedSeconds = 8.0 * 3600 / 0.92)
         assertTrue(line.startsWith("rest "))
-        assertTrue(line.contains("wDur=0.5"))
-        assertTrue(line.contains("wEff=0.2"))
+        assertTrue(line.contains("wDur=0.55"))
+        assertTrue(line.contains("wEff=0.15"))
         assertTrue(line.contains("wRestor=0.2"))
         assertTrue(line.contains("wConsist=0.1"))
         assertTrue(line.contains("group=1"))

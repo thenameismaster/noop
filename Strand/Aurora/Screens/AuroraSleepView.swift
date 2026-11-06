@@ -144,7 +144,7 @@ struct AuroraSleepView: View {
         .task(id: repo.refreshSeq) {
             allSessions = await repo.allSleepSessions()
             habitualMidsleepSec = await repo.habitualMidsleepSec()
-            motionByStart = await repo.sessionMotions(starts: allSessions.map { $0.startTs })
+            motionByStart = await repo.sessionMotions(sessions: allSessions)
             navNight = nil
             modelKey = dataKey
             model = buildModel()

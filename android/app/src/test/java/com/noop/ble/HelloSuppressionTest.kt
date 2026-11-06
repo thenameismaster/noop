@@ -1,6 +1,8 @@
 package com.noop.ble
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -25,6 +27,72 @@ class HelloSuppressionTest {
     }
 
     @Test
+    fun `a user Connect spends one attempt and leaves the latch standing`() {
+        // The tap's own connect re-attempts — that is what makes suppression non-permanent...
+        assertTrue(shouldSendClientHello(suppressedForDevice = true, userInitiated = true))
+        // ...but the tap is not evidence about the firmware, so it must not drop the latch.
+        assertFalse(pairingHintClearDropsSuppressionLatch(genuineBond = false))
+        // Which is the whole point: the AUTOMATIC reconnect behind that attempt is still suppressed.
+        // The regression cleared the latch on the tap, so this read false for every reconnect that
+        // followed and the give-up had to re-earn itself over five more refusals (~55s of churn).
+        assertFalse(shouldSendClientHello(suppressedForDevice = true, userInitiated = false))
+    }
+
+    @Test
+    fun `a genuine bond drops the latch - it is the one event that proves the handshake works`() {
+        assertTrue(pairingHintClearDropsSuppressionLatch(genuineBond = true))
+    }
+
+    @Test
+    fun `a Connect keeps a live bonded link it already holds`() {
+        assertTrue(connectKeepsExistingLink(genuinelyBonded = true, connected = true, sameDevice = true,
+                                            silentMs = 5_000, stallFuseMs = 600_000))
+    }
+
+    @Test
+    fun `a Connect rebuilds when a reconnect could still achieve something`() {
+        // Suppressed / never bonded: the tap IS the handshake retry, and that needs a new link.
+        assertFalse(connectKeepsExistingLink(genuinelyBonded = false, connected = true, sameDevice = true,
+                                             silentMs = 5_000, stallFuseMs = 600_000))
+        // A tap aimed at a different strap must not be swallowed by the one in hand.
+        assertFalse(connectKeepsExistingLink(genuinelyBonded = true, connected = true, sameDevice = false,
+                                             silentMs = 5_000, stallFuseMs = 600_000))
+        assertFalse(connectKeepsExistingLink(genuinelyBonded = true, connected = false, sameDevice = true,
+                                             silentMs = 5_000, stallFuseMs = 600_000))
+    }
+
+    @Test
+    fun `a silently dead link does NOT keep the button inert`() {
+        // The regression this clause exists for: GATT still says connected, nothing has arrived, and the
+        // watchdog is about to bounce it. That is exactly when Connect is tapped, so it must act.
+        assertFalse(connectKeepsExistingLink(genuinelyBonded = true, connected = true, sameDevice = true,
+                                             silentMs = 600_000, stallFuseMs = 600_000))
+        assertFalse(connectKeepsExistingLink(genuinelyBonded = true, connected = true, sameDevice = true,
+                                             silentMs = 900_000, stallFuseMs = 600_000))
+    }
+
+    @Test
+    fun `an unanswered handshake gives up sooner than an auth refusal`() {
+        // The auth refusal keeps the full patience: the hint asks the user to act, and 5 is the time
+        // to act in. An unanswered handshake asks nothing of them, so waiting only buys link drops.
+        assertEquals(5, giveUpThresholdFor(authRefusal = true, pauseThreshold = 5))
+        assertEquals(3, giveUpThresholdFor(authRefusal = false, pauseThreshold = 5))
+        // Above the hint threshold, so a latched PERSISTED verdict still needs a cycle of margin.
+        assertTrue(UNANSWERED_GIVE_UP_THRESHOLD > 2)
+    }
+
+    @Test
+    fun `the threshold and the treatment read the same refusal`() {
+        // These two decide patience and outcome for one refusal. Keyed apart they could disagree -
+        // pausing on a branch that waited the suppression count, or vice versa.
+        for (auth in listOf(true, false)) {
+            val suppresses = giveUpSuppressesHello(authRefusal = auth)
+            val threshold = giveUpThresholdFor(authRefusal = auth, pauseThreshold = 5)
+            assertEquals(suppresses, threshold == UNANSWERED_GIVE_UP_THRESHOLD)
+        }
+    }
+
+    @Test
     fun `only an unanswered handshake suppresses - an auth refusal still pauses`() {
         // An auth refusal is evidence the strap actively declined and reconnecting cannot help, so the
         // existing pause is right. An unanswered write is not that, and pausing would throw away live HR.
@@ -41,6 +109,17 @@ class HelloSuppressionTest {
         assertEquals(null, helloSuppressionPrefKey(null))
     }
 
+    /**
+     * The Devices card's "Connected · not paired" pill keys on `pairingHint != null`, and the suppressed
+     * connect publishes exactly this hint (WhoopBleClient's suppression branch, mirroring Swift's). A hint
+     * that ever came back blank would take the card silently back to a green "Active · Live" on a strap
+     * that has never banked a row - which is the state this whole path exists to stop misreporting.
+     */
+    @Test
+    fun `the suppression hint is non-blank, because a card pill depends on it`() {
+        assertTrue(BondRefusalGiveUp.helloSuppressedHint().isNotBlank())
+    }
+
     @Test
     fun `the suppression hint never claims a pause or a cause`() {
         val hint = BondRefusalGiveUp.helloSuppressedHint()
@@ -48,7 +127,22 @@ class HelloSuppressionTest {
         // is holding the strap - the two mistakes this issue has already produced.
         assertFalse(hint.contains("paus", ignoreCase = true))
         assertFalse(hint.contains("WHOOP app", ignoreCase = true))
-        assertTrue(hint.contains("Connect"))
+        // #1635 follow-up: the hint no longer LEADS with a retry. Framing a strap that refuses pairing as
+        // a retryable failure invited the hammering the give-up latch exists to stop, and a field report
+        // read the whole hint and still asked how to fix it. Pairing mode comes first now; Connect follows.
+        assertTrue(hint.contains("pairing mode"))
+        assertTrue(hint.contains("tap Connect"))
+        // And it must NOT claim these are unavailable: since #1884 an HR-only night reports both.
+        assertFalse(hint.contains("HRV and resting heart rate are unavailable"))
+        // #1635 field log: a week of blank Recovery Vitals while this hint named only history sync.
+        // Unbonded, the strap also stops sending motion / skin temperature / SpO2 / respiratory, which
+        // drops sleep onto the HR-only stager. (This used to end "and blanks HRV + resting HR by
+        // construction" - #1884 made that false, and leaving it would contradict the assertion below.)
+        assertTrue(hint.contains("motion"))
+        // #1884 repinned the tail of this: naming HRV and resting HR as LOSSES stopped being true when an
+        // HR-only night began reporting both. What survives from #1878 is the reason they were named at
+        // all — the strap stops sending motion, so sleep falls to the HR-only stager. That still holds.
+        assertTrue(hint.contains("staged from heart rate alone"))
         val epitaph = BondRefusalGiveUp.helloSuppressedEpitaph(5, "abcd1234")
         assertFalse(epitaph.contains("held by", ignoreCase = true))
         assertTrue(epitaph.contains("abcd1234"))
@@ -58,9 +152,34 @@ class HelloSuppressionTest {
     fun `an existing OS pairing does NOT permanently bypass the latch`() {
         // Tempting, and wrong: "a pairing exists" never goes away, so re-arming on it would rewrite the
         // hello on every connect for good - drop at ~4.8s, reconnect, forever - with the give-up powerless.
-        // That is the unbounded loop suppression exists to end. The experiment clears the latch ONCE when
-        // it asks for a pairing instead, which is self-limiting.
+        // That is the unbounded loop suppression exists to end.
+        //
+        // Asking for a pairing was treated as the self-limiting alternative, and it is not: the REQUEST
+        // recurs on every link too (see ExplicitBondTest), so clearing the latch there produced the very
+        // loop described above. Nothing clears the latch on a recurring event now. Three things clear it,
+        // all of them events rather than intentions: an explicit Connect, forgetting the device, and a
+        // genuine bond - and be exact about that last one, because it is the easy overclaim here. It is
+        // reached through the hello WRITE-COMPLETION callback, so a suppressed hello cannot reach it. The
+        // live route out of suppression is the Connect tap the epitaph names.
         assertFalse(shouldSendClientHello(suppressedForDevice = true, userInitiated = false))
+    }
+
+    /**
+     * Why no recurring event may clear the latch: it is written exactly once.
+     *
+     * recordRefusal() reports the crossing on the refusal that reaches the threshold and then stays
+     * gaveUp until reset(), so the suppression is latched once per session. A clear that fires repeatedly
+     * therefore does not cost one link and self-correct - it costs the latch permanently, and the give-up
+     * has no second chance to re-arm it. That is what the 31 Aug capture shows: one latch, zero skips, 13
+     * further hellos.
+     */
+    @Test
+    fun `the give-up reports its crossing once, so the latch is written once`() {
+        val g = BondRefusalGiveUp(giveUpThreshold = 5)
+        assertEquals(1, (1..12).count { g.recordRefusal() })
+        // And only an explicit reset - a genuine bond, or the user tapping Connect - earns another.
+        g.reset()
+        assertEquals(1, (1..12).count { g.recordRefusal() })
     }
 
     // #1635: the opt-in override, after the HCI capture changed the premise

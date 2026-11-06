@@ -601,7 +601,7 @@ struct LedgerTodayView: View {
         let allSessions = await repo.allSleepSessions()
         let habitual = await repo.habitualMidsleepSec()
         let navSessions = allSessions.isEmpty ? repo.sleeps : allSessions
-        let motions = await repo.sessionMotions(starts: navSessions.map(\.startTs))
+        let motions = await repo.sessionMotions(sessions: navSessions)
         let sleepModel = SleepModel.build(SleepModelInputs(
             days: days,
             sleeps: repo.sleeps,

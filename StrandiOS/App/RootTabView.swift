@@ -6,6 +6,25 @@ import StrandDesign
 /// natural analogue is a `TabView` with the most-used screens as tabs and everything else under a
 /// "More" list. Every screen is the same `StrandDesign`-built view the macOS app uses.
 struct RootTabView: View {
+    /// #1841: shared with Android by NAME and meaning, not by storage — the two platforms keep their own
+    /// stores, exactly as the Clock format setting does.
+    ///
+    /// Default FALSE here while Android defaults true, and the divergence is deliberate. Apple's forums
+    /// report `.tabBarMinimizeBehavior(.onScrollDown)` failing to trigger in tabs built on
+    /// `NavigationStack(path:)` — which is every primary tab in this file, bound deliberately so a tab
+    /// root can pop and re-scroll. So this may well be inert on our structure, and defaulting ON would
+    /// advertise a behaviour that never happens. Off until someone confirms it on an iOS 26 device.
+    /// The Coach master switch, under the same `noop.` key Android writes. Default ON, so every install
+    /// that shipped with the tab is unchanged.
+    ///
+    /// Not tab chrome: with this off the AI is off. The tab goes, the Today launcher card goes, and the
+    /// daily brief is cancelled, because the brief calls a provider from the BACKGROUND with no UI
+    /// attached and would otherwise keep posting AI notifications for a feature the wearer switched off.
+    @AppStorage("noop.coachEnabled") private var coachEnabled = true
+    @AppStorage("noop.bottomBarAutoHide") private var bottomBarAutoHide = false
+
+    /// The live gym session, owned at the app root — see `LiftSessionController`.
+    @EnvironmentObject private var liftSession: LiftSessionController
     /// External entry points must wait until the mandatory first-run gates have completed. The root owns
     /// that state; keeping it explicit here prevents this shell's window-level sheet from covering a gate.
     let homeScreenQuickActionsEnabled: Bool
@@ -32,18 +51,11 @@ struct RootTabView: View {
     /// root view alive, so an at-root re-tap keeps scroll position and never re-runs `.task`
     /// (#198; the #197 resetID/`.id()` rebuild reset both). Requires the tab roots' first-hop
     /// links to push `TabRoute`/`MoreDestination` VALUES — closure-destination links bypass the path.
-    ///
-    /// SIZED FOR THE LARGEST SHELL, not the active one. The classic shell has 4 tabs and the Aurora
-    /// shell has 5, and the flag can flip at runtime from Settings — so this array is allocated at 5
-    /// unconditionally. A conditionally-sized array would make `tabPaths[selectedTab]` (read on every
-    /// body pass, in the gesture mask) a crash the instant the user toggled the flag while on the last
-    /// tab. The classic path is unaffected: index 4 is simply never addressed while the flag is off.
     @State private var tabPaths: [NavigationPath] = Array(repeating: NavigationPath(), count: 5)
     /// One scroll-to-top token per tab. Bumped when the user re-taps the active tab while it's ALREADY
     /// at its root — the other half of the iOS convention #197/#198 left unserved (an at-root re-tap was
     /// a no-op). Threaded into each tab's root via `\.scrollToTopSignal`; ScreenScaffold / LiquidTodayView
     /// scroll to their top anchor when their tab's token changes.
-    /// Sized at 5 for the same reason `tabPaths` is — see the note there.
     @State private var scrollTop: [Int] = Array(repeating: 0, count: 5)
     /// Which More-tab groups are expanded (S2). Insights + Body stay open at rest; Data + App collapse to
     /// just their header until tapped. Persisted (#860 item 2): the user's open/closed choice must SURVIVE
@@ -93,10 +105,18 @@ struct RootTabView: View {
         SleepView()
     }
 
-    /// The highest valid tab index for the ACTIVE shell: 3 classic (Today/Trends/Sleep/More), 4 Aurora
-    /// (Today/Recovery/Strain/Sleep/More). Every index-clamping site reads this rather than a literal,
-    /// so the swipe gesture and the flag-flip clamp can never address a tab the shell does not show.
-    private var lastTabIndex: Int { (ledgerUIEnabled || auroraUIEnabled) ? 4 : 3 }
+    /// Only the classic shell has a Coach tab. Tag 3 means Activity in the Ledger shell and Sleep in the
+    /// Aurora shell, so anything that treats tag 3 as Coach has to ask this first.
+    private var hasCoachTab: Bool { !ledgerUIEnabled && !auroraUIEnabled && coachEnabled }
+
+    /// True while `selectedTab == 3` names a tag no tab claims (classic shell, Coach off).
+    private var isOnMissingCoachTag: Bool {
+        !ledgerUIEnabled && !auroraUIEnabled && !coachEnabled && selectedTab == 3
+    }
+
+    private func leaveMissingCoachTag() {
+        if isOnMissingCoachTag { selectedTab = 0 }
+    }
 
     /// Native tab selection binding. SwiftUI sends taps on the already-selected item through the
     /// setter, which lets the system tab bar retain the app's refresh / pop-to-root / scroll-to-top
@@ -140,9 +160,7 @@ struct RootTabView: View {
                 guard !(ledgerUIEnabled && selectedTab == 1) else { return }
                 let dx = v.translation.width, dy = v.translation.height
                 guard abs(dx) > 60, abs(dx) > abs(dy) * 1.6 else { return }
-                // Clamp to the ACTIVE shell's last tab, not a literal 3: the Aurora shell has five
-                // tabs, and a hard 3 would make the last tab unreachable by swipe there.
-                let next = min(lastTabIndex, max(0, selectedTab + (dx < 0 ? 1 : -1)))
+                let next = min(4, max(0, selectedTab + (dx < 0 ? 1 : -1)))
                 if next != selectedTab {
                     withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.24)) { selectedTab = next }
                 }
@@ -159,7 +177,7 @@ struct RootTabView: View {
         if ledgerUIEnabled { ledgerShell } else if auroraUIEnabled { auroraShell } else { classicShell }
     }
 
-    /// The shipped four-tab shell. UNCHANGED from before the Aurora fork.
+    /// The shipped classic shell: Today/Trends/Sleep/Coach/More, with Coach behind its master switch.
     private var classicShell: some View {
         // The platform tab bar is intentionally left fully native. iOS 26 supplies Liquid Glass and
         // its dynamic interaction with scrolling content automatically; older supported releases use
@@ -168,7 +186,16 @@ struct RootTabView: View {
             tab(todayTabRoot, "Today", "square.grid.2x2", path: $tabPaths[0], scrollSignal: scrollTop[0]).tag(0)
             tab(trendsTabRoot, "Trends", "chart.line.uptrend.xyaxis", path: $tabPaths[1], scrollSignal: scrollTop[1]).tag(1)
             tab(sleepTabRoot, "Sleep", "bed.double", path: $tabPaths[2], scrollSignal: scrollTop[2]).tag(2)
-            moreTab(path: $tabPaths[3], scrollSignal: scrollTop[3]).tag(3)
+            // K3: Coach promoted to a top-level tab (was behind the More list). The sparkles icon
+            // matches the More-tab row and the macOS sidebar entry.
+            // Conditional on the master switch. The tags stay LITERAL rather than being renumbered when
+            // Coach is absent: `tabPaths` and `scrollTop` are indexed by tag, and More stays tag 4 in both
+            // shapes, so a wearer's More tab keeps its identity, its navigation path and its scroll
+            // position across a flip instead of inheriting Coach's.
+            if coachEnabled {
+                tab(CoachView(), "Coach", "sparkles", path: $tabPaths[3], scrollSignal: scrollTop[3]).tag(3)
+            }
+            moreTab(path: $tabPaths[4], scrollSignal: scrollTop[4]).tag(4)
         }
     }
 
@@ -298,6 +325,14 @@ struct RootTabView: View {
     var body: some View {
         shell
         .tint(StrandPalette.accent)
+        // Switching Coach off while STANDING on it leaves `selectedTab` pointing at a tag no tab claims
+        // any more, which renders as an empty tab rather than as an error. Send that wearer to Today, and
+        // only in that case, so a flip made from anywhere else does not move them.
+        .onChangeCompat(of: coachEnabled) { _ in leaveMissingCoachTag() }
+        // #1841: the same "Hide bar when scrolling" preference Android drives its own bar with. Here the
+        // system owns the behaviour — iOS 26's tab bar MINIMISES to a pill on scroll down rather than
+        // sliding away entirely, so this is the platform's read of the same intent, not a copy of ours.
+        .noopTabBarAutoHide(bottomBarAutoHide)
             // Tab crossfade — README §Motion: ~240ms opacity swap between tab roots, global calm
             // easing cubic-bezier(0.22,1,0.36,1).
             .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.24), value: selectedTab)
@@ -354,8 +389,29 @@ struct RootTabView: View {
             case .devices:
                 showDevices = true
                 router.requestedDestination = nil
-            case .insightsHub, .labBook, .fusedRecord, .rhythm:
+            case .insightsHub, .labBook, .fusedRecord, .rhythm, .alarms:
                 routedPillar = dest
+                router.requestedDestination = nil
+            case .coach:
+                // K3: Coach is now a top-level tab (tag 3) — switch to it directly instead of
+                // presenting it as a pillar sheet.
+                //
+                // Guarded on the master switch, because this route is reachable with Coach OFF. A brief
+                // notification already sitting in Notification Centre still calls `openCoach()` when it is
+                // tapped (StrandApp wires `onCoachBriefTapped` to it), and with no tab claiming tag 3 the
+                // wearer would land on a BLANK tab. Dropping the request leaves them where they were, which
+                // is the honest answer for a feature that is switched off.
+                guard coachEnabled else {
+                    router.requestedDestination = nil
+                    break
+                }
+                if hasCoachTab {
+                    withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.24)) { selectedTab = 3 }
+                } else {
+                    // Ledger and Aurora have no Coach tab, and their tag 3 is a different screen, so
+                    // Coach opens through the shared pillar sheet there.
+                    routedPillar = .coach
+                }
                 router.requestedDestination = nil
             case .trends:
                 if auroraUIEnabled {
@@ -406,17 +462,29 @@ struct RootTabView: View {
         .onChange(of: homeScreenQuickActionsEnabled) { _, _ in
             presentPendingHomeScreenQuickActionIfPossible()
         }
-        // Turning Aurora OFF drops the shell from five tabs to four. If the user was sitting on tab 4
-        // (More) the selection would survive with no tab claiming that tag, leaving the bar showing no
-        // selected item. Clamp to the new last index and land them on the equivalent screen (More is the
-        // last tab in BOTH shells). `tabPaths`/`scrollTop` are sized 5 either way, so no index goes stale.
-        .onChange(of: auroraUIEnabled) { _, _ in
-            if selectedTab > lastTabIndex { selectedTab = lastTabIndex }
+        // Moving from a Ledger/Aurora shell (where tag 3 is a real tab) to the classic shell with Coach
+        // off would strand the selection on the tag nothing claims. Same landing as the Coach switch.
+        .onChange(of: auroraUIEnabled) { _, _ in leaveMissingCoachTag() }
+        .onChange(of: ledgerUIEnabled) { _, _ in leaveMissingCoachTag() }
+        // The running gym session, reachable from ANY tab. It sits above the tab bar rather than
+        // inside the Lift Log screen, because a workout outlives whichever screen you wandered to —
+        // and because swiping the sheet away must minimise the session, not end it.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if liftSession.isActive {
+                LiftSessionBar()
+                    .padding(.horizontal, 14)
+                    // Clear the floating tab bar with the same constant every screen uses, or the
+                    // session bar sits on top of the tab labels.
+                    .padding(.bottom, NoopMetrics.tabBarClearance)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
-        // Same clamp for the Ledger flag: turning it OFF can drop a five-tab shell to the classic
-        // four, and `lastTabIndex` already accounts for both forks.
-        .onChange(of: ledgerUIEnabled) { _, _ in
-            if selectedTab > lastTabIndex { selectedTab = lastTabIndex }
+        .animation(.easeInOut(duration: 0.25), value: liftSession.isActive)
+        // A session left running by a previous launch is back before this view exists
+        // (`LiftSessionController.resumeSaved`, from `StrandiOSApp.init`), as the BAR — not as a sheet
+        // thrown in the user's face; they open it when they want it.
+        .sheet(isPresented: $liftSession.isPresented) {
+            LiftSessionView { }
         }
     }
 
@@ -466,6 +534,12 @@ struct RootTabView: View {
                 // .journal opens through the quick-action Journal sheet (handled above); this keeps the
                 // switch exhaustive and falls back to the journal's Insights host if it ever reaches here.
                 case .journal: InsightsView()
+                // .coach switches to the Coach tab (handled above — the morning-brief tap-through and the
+                // #1862 launcher both arrive that way, the launcher's question riding on
+                // `AICoachEngine.pendingPrompt`); this keeps the switch exhaustive and falls back to Coach if
+                // it ever reaches the host.
+                case .coach: CoachView()
+                case .alarms: SmartAlarmView()
                 }
             }
             // The Trends/Today fallbacks above emit TabRoute value pushes (#198), which need a
@@ -598,7 +672,7 @@ struct RootTabView: View {
                 moreSection("Insights") {
                     MoreRow("What Moves You", "wand.and.sparkles", .insightsHub)
                     MoreRow("Intelligence", "brain.head.profile", .intelligence)
-                    MoreRow("Coach", "sparkles", .coach)
+                    // K3: Coach promoted to a top-level tab — no longer listed under More.
                     MoreRow("Insights", "lightbulb.fill", .insights)
                     MoreRow("Explore", "square.grid.2x2.fill", .explore)
                     MoreRow("Compare", "rectangle.split.2x1.fill", .compare)
@@ -606,6 +680,7 @@ struct RootTabView: View {
                 moreSection("Body") {
                     MoreRow("Live", "waveform.path.ecg", .live)
                     MoreRow("Workouts", "figure.run", .workouts)
+                    MoreRow("Lift Log", "dumbbell.fill", .liftLog)
                     MoreRow("Health", "heart.text.square.fill", .health)
                     MoreRow("Lab Book", "books.vertical.fill", .labBook)
                     MoreRow("Stress", "bolt.heart.fill", .stress)
@@ -810,7 +885,7 @@ struct RootTabView: View {
 /// registration in `moreTab`.
 private enum MoreDestination: Hashable {
     case insightsHub, intelligence, coach, insights, explore, compare
-    case live, workouts, health, labBook, stress, breathe, intervals, rhythm
+    case live, workouts, liftLog, health, labBook, stress, breathe, intervals, rhythm
     case fusedRecord, appleHealth, miBand, dataSources, backupSync, shortcutsExport, noopLimitations
     case alarms, automations, testCentre, siriShortcuts, powerSaving, settings
 
@@ -824,6 +899,7 @@ private enum MoreDestination: Hashable {
         case .compare:         CompareView()
         case .live:            LiveView()
         case .workouts:        WorkoutsView()
+        case .liftLog:         LiftLogView()
         case .health:          HealthView()
         case .labBook:         LabBookView()
         case .stress:          StressView()
@@ -1053,3 +1129,25 @@ private struct LedgerBackSwipeEnabler: UIViewControllerRepresentable {
 }
 
 #endif
+
+/// #1841: apply the iOS 26 tab-bar minimise behaviour, doing nothing on older systems.
+///
+/// The availability branch is deliberately the ONLY branch. `RootTabView` already documents what happens
+/// when a condition that flips at runtime wraps this `TabView`: #519 put two states in separate
+/// `_ConditionalContent` branches, and every navigation rebuilt the whole subtree, resetting `@State`
+/// inside the tab roots — scroll offsets, chart ranges, expanded sections.
+///
+/// So the preference must NOT select between branches. It selects the modifier's ARGUMENT, while the
+/// availability check — fixed for the life of the process — is what picks a branch. Toggling the setting
+/// changes a value, never the view's identity.
+extension View {
+    @ViewBuilder
+    func noopTabBarAutoHide(_ enabled: Bool) -> some View {
+        if #available(iOS 26.0, *) {
+            // `.onScrollDown` minimises to a pill on downward scroll; `.never` pins it fully visible.
+            self.tabBarMinimizeBehavior(enabled ? .onScrollDown : .never)
+        } else {
+            self
+        }
+    }
+}

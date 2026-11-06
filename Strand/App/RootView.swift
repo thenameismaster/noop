@@ -237,6 +237,9 @@ struct RootView: View {
     /// Aurora UI (preview) — the additive redesigned screens, same flag the iOS shell + Settings toggle
     /// read. Default OFF, so this shell keeps its existing panes unless the user opts in.
     @AppStorage("noop.auroraUIEnabled") private var auroraUIEnabled = false
+    /// The Coach master switch (`noop.coachEnabled`, shared by name with Android and iOS). Default ON.
+    @AppStorage("noop.coachEnabled") private var coachEnabled = true
+
     @State private var selection: NavItem? = .today
     /// Which sidebar groups are expanded (S1, #805). Default = the group owning the launch selection
     /// (`.today`). The single-item Today/Sleep sections always read expanded so their one row shows; the
@@ -363,6 +366,10 @@ struct RootView: View {
             case .liveSession: selection = .today
             // The #627 Today journal widget routes to the Insights sidebar row (which hosts the journal card).
             case .journal: selection = .insights
+            // #1862: the Today Coach card's launcher hands off here, so the send/stream/consent surface
+            // stays in exactly one place.
+            case .coach: selection = .coach
+            case .alarms: selection = .smartAlarm
             case nil: break
             }
             if dest != nil { router.requestedDestination = nil }
@@ -427,11 +434,12 @@ struct RootView: View {
     /// user-search semantics (case-insensitive, diacritic-insensitive, locale-aware) in one call.
     /// ALL groups filter, including single-item Today/Sleep; a group with no hits disappears entirely.
     private func visibleItems(in group: NavGroup) -> [NavItem] {
-        // The Aurora fork's pillar rows are listed in `NavGroup.all` unconditionally (so the M5
-        // routability contract still holds for every enum case) but are only OFFERED while the
-        // preview is on. With the flag off this filter is the identity on every shipped group, so
-        // the sidebar is exactly what it was before the fork.
-        let items = auroraUIEnabled ? group.items : group.items.filter { !$0.isAuroraOnly }
+        // Two independent filters, both at the RENDER site so `NavGroup.all` stays complete for the M5
+        // routability contract: Aurora's pillar rows show only while its preview is on, and Coach is
+        // dropped when its master switch is off. A saved `selection` or deep link naming a hidden row
+        // still routes.
+        let items = group.items.filter { (auroraUIEnabled || !$0.isAuroraOnly)
+            && (coachEnabled || $0 != .coach) }
         let query = trimmedQuery
         guard !query.isEmpty else { return items }
         return items.filter { $0.localizedTitle.localizedStandardContains(query) }
@@ -622,7 +630,16 @@ private struct SidebarStatus: View {
                 Text(statusText)
                     .font(StrandFont.rounded(12, weight: .medium))
                     .foregroundStyle(StrandPalette.textPrimary)
-                Text(live.batteryPct.map { String(localized: "Battery \(Int($0))%") } ?? String(localized: "Strap not connected"))
+                // #2208: gated on BOTH the link and whose device it is. This read had NO gate at all, so
+                // it showed the strap's last charge with nothing connected: `batteryPct` is never cleared,
+                // which made the honest `nil` branch below unreachable on any install that had paired a
+                // strap once. "Strap not connected" was dead text.
+                // The percent goes through the same rounding seam as the Devices card, so the two never
+                // read 34% and 35% for one charge (this used to truncate).
+                Text(live.connected && live.activeIsWhoop
+                     ? LiveConsoleReadout.batteryPercent(activeIsWhoop: true, whoopPct: live.batteryPct, ringPct: nil)
+                        .map { String(localized: "Battery \($0)%") } ?? String(localized: "Strap not connected")
+                     : String(localized: "Strap not connected"))
                     .font(StrandFont.rounded(11))
                     .foregroundStyle(StrandPalette.textTertiary)
             }
