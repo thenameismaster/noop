@@ -118,3 +118,6 @@ tools/linux-capture/*.db
 tools/linux-capture/*.db-wal
 tools/linux-capture/*.db-shm
 tools/linux-capture/captures/
+
+# Local-only Claude key for Fuel food logging, bundled into this build only. Never commit.
+StrandiOS/Resources/LocalFoodAIKey.txt

@@ -316,14 +316,25 @@ enum FoodAIKeyStore {
         return SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess
     }
 
-    /// The key to use: this feature's own, else the AI Coach's when that one is an Anthropic key.
+    /// The key to use: one entered in the app, else one bundled into this build, else the AI Coach's
+    /// when that one is an Anthropic key.
     static func read() -> String? {
         if let own = readOwn() { return own }
+        if let bundled = bundled() { return bundled }
         if AIKeyStore.ownerProvider == AIProvider.anthropic.rawValue { return AIKeyStore.read() }
         return nil
     }
 
     static var hasKey: Bool { read() != nil }
+
+    /// A key bundled into a personal build from `LocalFoodAIKey.txt` (git-ignored; absent from any
+    /// shared build, where this returns nil).
+    private static func bundled() -> String? {
+        guard let url = Bundle.main.url(forResource: "LocalFoodAIKey", withExtension: "txt"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        let key = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return key.isEmpty ? nil : key
+    }
 
     private static func readOwn() -> String? {
         var query = baseQuery
