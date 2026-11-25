@@ -6,6 +6,9 @@ import WhoopStore
 // One number (calories left today), one sentence, one drawing (the weight line to the goal date),
 // then what was eaten and burned, today's food, and the one action: add food.
 //
+// Swipe right for an earlier day to see or fix what was logged there; earlier days show what was eaten,
+// not a budget, since the budget is worked out for today.
+//
 // A day with nothing logged is never read as a day of no food. Until something is logged the number
 // is the day's allowance, the sentence says nothing is logged yet, and the day adds no deficit.
 
@@ -20,9 +23,39 @@ struct QuietFuelView: View {
     @State private var healthKg: Double?
     @State private var sheet: LedgerFuelSheet?
     @State private var chosenEntry: WeightPlanStore.FoodEntry?
+    @State private var editing: WeightPlanStore.FoodEntry?
+    @State private var dayOffset = 0
 
     private var snap: WeightPlanSnapshot {
         WeightPlanSnapshot.make(plan: plan, profile: profile, activeKcal: activeKcal)
+    }
+
+    // MARK: Days
+
+    /// How far back the swipe goes: the plan's first day.
+    private var maxOffset: Int {
+        max(0, QuietData.daysBetween(QuietData.noon(of: plan.startDay), Date()))
+    }
+
+    /// The day on screen.
+    private var dayKey: String {
+        Repository.localDayKey(Calendar.current.date(byAdding: .day, value: -dayOffset, to: Date()) ?? Date())
+    }
+
+    private func step(_ delta: Int) {
+        let next = min(max(dayOffset + delta, 0), maxOffset)
+        guard next != dayOffset else { return }
+        withAnimation(.easeInOut(duration: 0.2)) { dayOffset = next }
+    }
+
+    /// Swipe right for the day before, left for the day after, as on Today.
+    private var daySwipe: some Gesture {
+        DragGesture(minimumDistance: 24)
+            .onEnded { value in
+                let dx = value.translation.width, dy = value.translation.height
+                guard abs(dx) > abs(dy) * 1.5, abs(dx) > 50 else { return }
+                step(dx > 0 ? 1 : -1)
+            }
     }
 
     var body: some View {
@@ -30,17 +63,23 @@ struct QuietFuelView: View {
             await repo.refresh()
             await load()
         }) {
-            if plan.configured {
+            if !plan.configured {
+                setup
+            } else if dayOffset == 0 {
                 configured(snap)
             } else {
-                setup
+                pastDay(dayKey)
             }
         }
+        .simultaneousGesture(daySwipe)
         .task(id: "\(repo.refreshSeq)-\(plan.configured)") { await load() }
+        .sheet(item: $editing) { entry in
+            QuietEditFoodView(entry: entry, day: dayKey)
+        }
         .sheet(item: $sheet) { which in
             Group {
                 switch which {
-                case .addFood: QuietAddFoodView(day: snap.dayKey)
+                case .addFood: QuietAddFoodView(day: dayKey)
                 case .weighIn: QuietWeighInView(suggestedKg: snap.estimateKg)
                 case .plan:
                     QuietFuelPlanView(suggestedKg: plan.configured ? snap.estimateKg
@@ -52,8 +91,11 @@ struct QuietFuelView: View {
         .confirmationDialog(chosenEntry?.name ?? "", isPresented: Binding(
             get: { chosenEntry != nil }, set: { if !$0 { chosenEntry = nil } }),
             titleVisibility: .visible, presenting: chosenEntry) { entry in
-            Button(String(localized: "Log again")) { plan.repeatFood(entry, day: snap.dayKey) }
-            Button(String(localized: "Remove"), role: .destructive) { plan.removeFood(entry.id, day: snap.dayKey) }
+            Button(String(localized: "Edit")) { editing = entry }
+            Button(dayOffset == 0 ? String(localized: "Log again") : String(localized: "Log again today")) {
+                plan.repeatFood(entry, day: Repository.localDayKey(Date()))
+            }
+            Button(String(localized: "Remove"), role: .destructive) { plan.removeFood(entry.id, day: dayKey) }
             Button(String(localized: "Cancel"), role: .cancel) {}
         }
     }
@@ -81,7 +123,7 @@ struct QuietFuelView: View {
         let entries = plan.entries(day: snap.dayKey)
 
         QuietHeaderBar {
-            Text(String(localized: "Today"))
+            dayTitle(String(localized: "Today"))
         } trailing: {
             QuietTextButton(title: String(localized: "Edit plan")) { sheet = .plan }
         }
@@ -113,6 +155,72 @@ struct QuietFuelView: View {
                            label: String(localized: "Protein of \(Int(plan.proteinTarget.rounded()))")),
         ])
         .padding(.top, 22)
+        macroCaption(snap.dayKey)
+        entryList(entries)
+        Spacer(minLength: 24)
+        QuietPrimaryButton(title: String(localized: "Add food")) { sheet = .addFood }
+        QuietTextButton(title: String(localized: "Log a weigh-in")) { sheet = .weighIn }
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, 8)
+    }
+
+    // MARK: An earlier day
+
+    @ViewBuilder
+    private func pastDay(_ day: String) -> some View {
+        let entries = plan.entries(day: day)
+        let date = QuietData.noon(of: day)
+        QuietHeaderBar {
+            dayTitle(date.formatted(.dateTime.weekday(.wide).day().month(.abbreviated)))
+        } trailing: {
+            EmptyView()
+        }
+        QuietHero(label: String(localized: "Fuel"), accent: Quiet.mint,
+                  value: entries.isEmpty ? "\u{2013}" : QuietData.whole(plan.eaten(day: day)),
+                  unit: entries.isEmpty ? nil : String(localized: "kcal eaten"), size: 104)
+            .padding(.top, 20)
+        QuietSentence(text: entries.isEmpty
+                      ? String(localized: "Nothing logged this day. Add what you remember, or leave it out.")
+                      : String(localized: "Tap a meal to fix it. Days left empty are skipped, never counted as fasts."))
+            .padding(.top, 16)
+        macroCaption(day)
+        entryList(entries)
+        Spacer(minLength: 24)
+        QuietPrimaryButton(title: String(localized: "Add food to this day")) { sheet = .addFood }
+        QuietTextButton(title: String(localized: "Back to today")) { withAnimation { dayOffset = 0 } }
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, 8)
+    }
+
+    // MARK: Shared pieces
+
+    private func dayTitle(_ title: String) -> some View {
+        HStack(spacing: 0) {
+            if dayOffset < maxOffset {
+                QuietChevronButton(symbol: "chevron.left", label: String(localized: "Previous day")) { step(1) }
+            }
+            Text(title)
+            if dayOffset > 0 {
+                QuietChevronButton(symbol: "chevron.right", label: String(localized: "Next day")) { step(-1) }
+            }
+        }
+    }
+
+    /// Carbs and fat for the day, when any entry carries them. Protein is already in the strip.
+    @ViewBuilder
+    private func macroCaption(_ day: String) -> some View {
+        let line = QuietVoice.macros(protein: dayOffset == 0 ? nil : plan.protein(day: day),
+                                     carbs: plan.carbs(day: day), fat: plan.fat(day: day))
+        if !line.isEmpty {
+            Text(line)
+                .font(QuietType.caption)
+                .foregroundStyle(Quiet.textSecondary)
+                .padding(.top, 12)
+        }
+    }
+
+    @ViewBuilder
+    private func entryList(_ entries: [WeightPlanStore.FoodEntry]) -> some View {
         if !entries.isEmpty {
             VStack(spacing: 0) {
                 ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
@@ -124,12 +232,8 @@ struct QuietFuelView: View {
                     .buttonStyle(.plain)
                 }
             }
+            .padding(.top, 8)
         }
-        Spacer(minLength: 24)
-        QuietPrimaryButton(title: String(localized: "Add food")) { sheet = .addFood }
-        QuietTextButton(title: String(localized: "Log a weigh-in")) { sheet = .weighIn }
-            .frame(maxWidth: .infinity)
-            .padding(.bottom, 8)
     }
 
     /// The plan as points: the start, the trend at each weigh-in since, and today's estimate.

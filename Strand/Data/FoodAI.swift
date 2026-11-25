@@ -9,7 +9,7 @@ import Security
 //
 //   • nothing is sent until the wearer has pasted a key and tapped a photo, search or describe action;
 //   • only the photos (or the typed text) for that one estimate are sent, never strap or health data;
-//   • the key lives in the Keychain, never in UserDefaults, a file, or the source.
+//   • the key lives in the Keychain, or, in a personal build only, in a git-ignored bundled file.
 //
 // Same opt-in, bring-your-own-key shape as the existing AI Coach. There is no official Swift SDK, so
 // this is the documented raw HTTP form of the Messages API.
@@ -20,10 +20,15 @@ struct FoodAIItem: Codable, Equatable {
     var portion: String
     var kcal: Int
     var proteinG: Double
+    /// Absent on items logged before carbs and fat were asked for.
+    var carbsG: Double? = nil
+    var fatG: Double? = nil
 
     enum CodingKeys: String, CodingKey {
         case name, portion, kcal
         case proteinG = "protein_g"
+        case carbsG = "carbs_g"
+        case fatG = "fat_g"
     }
 }
 
@@ -35,6 +40,8 @@ struct FoodAIEstimate: Codable, Equatable {
     var items: [FoodAIItem]
     var totalKcal: Int
     var totalProteinG: Double
+    var totalCarbsG: Double? = nil
+    var totalFatG: Double? = nil
     /// 0…1: how likely the total is within about 20% of the truth.
     var confidence: Double
     /// True when another photo would materially improve the estimate.
@@ -48,6 +55,8 @@ struct FoodAIEstimate: Codable, Equatable {
         case items
         case totalKcal = "total_kcal"
         case totalProteinG = "total_protein_g"
+        case totalCarbsG = "total_carbs_g"
+        case totalFatG = "total_fat_g"
         case confidence
         case needsMorePhotos = "needs_more_photos"
         case photoRequests = "photo_requests"
@@ -118,7 +127,7 @@ enum FoodAI {
     You are given either one or more photos of a single meal or packaged food (several photos are \
     different views of the same meal), or a short text description of what was eaten. Identify each \
     distinct food or drink, estimate its portion from visual cues such as plate size, cutlery, hands and \
-    packaging, and estimate the calories and protein for that portion. If a nutrition label or the \
+    packaging, and estimate the calories, protein, carbohydrate and fat for that portion. If a nutrition label or the \
     package weight is readable, use its numbers rather than estimating.
 
     Give your honest confidence, between 0 and 1, that the total calories are within about 20 percent \
@@ -140,8 +149,10 @@ enum FoodAI {
                 "portion": ["type": "string"],
                 "kcal": ["type": "integer"],
                 "protein_g": ["type": "number"],
+                "carbs_g": ["type": "number"],
+                "fat_g": ["type": "number"],
             ],
-            "required": ["name", "portion", "kcal", "protein_g"],
+            "required": ["name", "portion", "kcal", "protein_g", "carbs_g", "fat_g"],
             "additionalProperties": false,
         ]
         return [
@@ -152,12 +163,14 @@ enum FoodAI {
                 "items": ["type": "array", "items": item],
                 "total_kcal": ["type": "integer"],
                 "total_protein_g": ["type": "number"],
+                "total_carbs_g": ["type": "number"],
+                "total_fat_g": ["type": "number"],
                 "confidence": ["type": "number"],
                 "needs_more_photos": ["type": "boolean"],
                 "photo_requests": ["type": "array", "items": ["type": "string"]],
             ],
             "required": ["is_food", "meal_name", "items", "total_kcal", "total_protein_g",
-                         "confidence", "needs_more_photos", "photo_requests"],
+                         "total_carbs_g", "total_fat_g", "confidence", "needs_more_photos", "photo_requests"],
             "additionalProperties": false,
         ]
     }
@@ -367,6 +380,8 @@ struct FoodProduct: Codable, Equatable {
     var brand: String?
     var kcalPer100g: Double?
     var proteinPer100g: Double?
+    var carbsPer100g: Double? = nil
+    var fatPer100g: Double? = nil
     /// The pack's stated serving in grams, when it gives one.
     var servingG: Double?
     var servingLabel: String?
@@ -380,6 +395,9 @@ struct FoodProduct: Codable, Equatable {
     func protein(grams: Double) -> Double? {
         proteinPer100g.map { ($0 * grams / 100 * 10).rounded() / 10 }
     }
+
+    func carbs(grams: Double) -> Double? { carbsPer100g.map { ($0 * grams / 100 * 10).rounded() / 10 } }
+    func fat(grams: Double) -> Double? { fatPer100g.map { ($0 * grams / 100 * 10).rounded() / 10 } }
 
     /// The amount a first log should default to: the pack's serving, else 100 g.
     var defaultGrams: Double { servingG ?? 100 }
@@ -416,6 +434,8 @@ enum OpenFoodFacts {
                            brand: (brand?.isEmpty ?? true) ? nil : brand,
                            kcalPer100g: kcal,
                            proteinPer100g: number(nutriments["proteins_100g"]),
+                           carbsPer100g: number(nutriments["carbohydrates_100g"]),
+                           fatPer100g: number(nutriments["fat_100g"]),
                            servingG: serving,
                            servingLabel: product["serving_size"] as? String)
     }

@@ -40,6 +40,8 @@ struct QuietAddFoodView: View {
     @State private var manualName = ""
     @State private var manualKcal = ""
     @State private var manualProtein = ""
+    @State private var manualCarbs = ""
+    @State private var manualFat = ""
     @State private var showCamera = false
     @State private var showScanner = false
     @State private var pickerItem: PhotosPickerItem?
@@ -267,7 +269,9 @@ struct QuietAddFoodView: View {
             QuietSentence(text: estimate.mealName)
                 .padding(.top, 16)
             QuietChartCaption(left: confidenceWord(estimate.confidence),
-                              right: String(localized: "\(Int((estimate.totalProteinG * scale).rounded())) g protein"))
+                              right: macroLine(protein: estimate.totalProteinG * scale,
+                                               carbs: estimate.totalCarbsG.map { $0 * scale },
+                                               fat: estimate.totalFatG.map { $0 * scale }))
                 .padding(.top, 10)
             QuietChoiceRow(options: [String(localized: "Half"), String(localized: "As is"),
                                      "1.5\u{00D7}", String(localized: "Double")],
@@ -321,7 +325,8 @@ struct QuietAddFoodView: View {
             QuietField(label: String(localized: "Amount"), text: $grams, unit: "g", keyboard: .decimalPad)
             QuietChartCaption(
                 left: product.kcalPer100g.map { String(localized: "\(Int($0.rounded())) kcal per 100 g") } ?? "",
-                right: product.protein(grams: amount).map { String(localized: "\(Int($0.rounded())) g protein") })
+                right: macroLine(protein: product.protein(grams: amount), carbs: product.carbs(grams: amount),
+                                 fat: product.fat(grams: amount)))
                 .padding(.top, 10)
         }
     }
@@ -350,8 +355,20 @@ struct QuietAddFoodView: View {
         QuietField(label: String(localized: "What"), text: $manualName,
                    placeholder: String(localized: "Chicken and rice"))
         QuietField(label: String(localized: "Calories"), text: $manualKcal, unit: "kcal", keyboard: .decimalPad)
-        QuietField(label: String(localized: "Protein, optional"), text: $manualProtein, unit: "g",
-                   keyboard: .decimalPad)
+        HStack(spacing: 16) {
+            QuietField(label: String(localized: "Protein"), text: $manualProtein, unit: "g", keyboard: .decimalPad)
+            QuietField(label: String(localized: "Carbs"), text: $manualCarbs, unit: "g", keyboard: .decimalPad)
+            QuietField(label: String(localized: "Fat"), text: $manualFat, unit: "g", keyboard: .decimalPad)
+        }
+        Text(String(localized: "Protein, carbs and fat are optional."))
+            .font(QuietType.caption)
+            .foregroundStyle(Quiet.textSecondary)
+            .padding(.top, 8)
+    }
+
+    /// "32 g protein · 40 g carbs · 12 g fat", leaving out what is not known.
+    private func macroLine(protein: Double?, carbs: Double?, fat: Double?) -> String {
+        QuietVoice.macros(protein: protein, carbs: carbs, fat: fat)
     }
 
     @ViewBuilder
@@ -482,10 +499,12 @@ struct QuietAddFoodView: View {
         guard let estimate else { return }
         let items = estimate.items.map {
             FoodAIItem(name: $0.name, portion: $0.portion,
-                       kcal: Int((Double($0.kcal) * scale).rounded()), proteinG: $0.proteinG * scale)
+                       kcal: Int((Double($0.kcal) * scale).rounded()), proteinG: $0.proteinG * scale,
+                       carbsG: $0.carbsG.map { $0 * scale }, fatG: $0.fatG.map { $0 * scale })
         }
         plan.addFood(name: estimate.mealName, kcal: Int((Double(estimate.totalKcal) * scale).rounded()),
-                     protein: estimate.totalProteinG * scale, day: day, items: items,
+                     protein: estimate.totalProteinG * scale, carbs: estimate.totalCarbsG.map { $0 * scale },
+                     fat: estimate.totalFatG.map { $0 * scale }, day: day, items: items,
                      source: photos.isEmpty ? "search" : "photo")
         dismiss()
     }
@@ -493,7 +512,8 @@ struct QuietAddFoodView: View {
     private func logProduct() {
         guard let product, let amount = number(grams), amount > 0, let kcal = product.kcal(grams: amount) else { return }
         plan.addFood(name: product.brand.map { "\(product.name), \($0)" } ?? product.name, kcal: kcal,
-                     protein: product.protein(grams: amount), day: day, source: "barcode")
+                     protein: product.protein(grams: amount), carbs: product.carbs(grams: amount),
+                     fat: product.fat(grams: amount), day: day, source: "barcode")
         dismiss()
     }
 
@@ -502,11 +522,14 @@ struct QuietAddFoodView: View {
         manualName = estimate.mealName
         manualKcal = "\(Int((Double(estimate.totalKcal) * scale).rounded()))"
         manualProtein = "\(Int((estimate.totalProteinG * scale).rounded()))"
+        manualCarbs = estimate.totalCarbsG.map { "\(Int(($0 * scale).rounded()))" } ?? ""
+        manualFat = estimate.totalFatG.map { "\(Int(($0 * scale).rounded()))" } ?? ""
     }
 
     private func logManual() {
         guard let kcal = number(manualKcal), kcal > 0 else { return }
-        plan.addFood(name: manualName, kcal: Int(kcal.rounded()), protein: number(manualProtein), day: day,
+        plan.addFood(name: manualName, kcal: Int(kcal.rounded()), protein: number(manualProtein),
+                     carbs: number(manualCarbs), fat: number(manualFat), day: day,
                      source: "manual")
         dismiss()
     }

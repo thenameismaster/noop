@@ -125,6 +125,15 @@ enum QuietVoice {
     }
 
     /// A weight with no trailing ".0": "75 kg", "74.5 kg".
+    /// "32 g protein · 40 g carbs · 12 g fat", leaving out what is not known. Empty when none is.
+    static func macros(protein: Double?, carbs: Double?, fat: Double?) -> String {
+        var parts: [String] = []
+        if let protein, protein > 0 { parts.append(String(localized: "\(Int(protein.rounded())) g protein")) }
+        if let carbs, carbs > 0 { parts.append(String(localized: "\(Int(carbs.rounded())) g carbs")) }
+        if let fat, fat > 0 { parts.append(String(localized: "\(Int(fat.rounded())) g fat")) }
+        return parts.joined(separator: " \u{00B7} ")
+    }
+
     static func kilograms(_ kg: Double) -> String {
         let rounded = (kg * 10).rounded() / 10
         return rounded == rounded.rounded() ? "\(Int(rounded)) kg" : String(format: "%.1f kg", rounded)

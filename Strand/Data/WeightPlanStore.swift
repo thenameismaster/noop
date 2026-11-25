@@ -23,6 +23,9 @@ final class WeightPlanStore: ObservableObject {
         var at: Date
         /// Grams of protein; nil when not entered.
         var protein: Double?
+        /// Grams of carbohydrate and fat; nil when not known.
+        var carbs: Double? = nil
+        var fat: Double? = nil
         /// What the meal was made of, when it came from an AI estimate.
         var items: [FoodAIItem]? = nil
         /// How it was logged: "photo", "search", "barcode", "manual" or "repeat".
@@ -143,20 +146,40 @@ final class WeightPlanStore: ObservableObject {
     /// Calories as counted everywhere: logged plus the under-logging buffer.
     func eaten(day: String) -> Double { Double(logged(day: day)) * (1 + logBuffer) }
 
-    func addFood(name: String, kcal: Int, protein: Double? = nil, day: String,
-                 items: [FoodAIItem]? = nil, source: String? = nil) {
+    func addFood(name: String, kcal: Int, protein: Double? = nil, carbs: Double? = nil, fat: Double? = nil,
+                 day: String, items: [FoodAIItem]? = nil, source: String? = nil) {
         guard kcal > 0 else { return }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A meal added to an earlier day is stamped inside that day, not at the moment of typing.
+        let at = day == Repository.localDayKey(Date()) ? Date() : PlanDayNoon.date(day)
         food[day, default: []].append(FoodEntry(name: trimmed.isEmpty ? String(localized: "Food") : trimmed,
-                                                kcal: kcal, at: Date(),
+                                                kcal: kcal, at: at,
                                                 protein: protein.flatMap { $0 > 0 ? $0 : nil },
+                                                carbs: carbs.flatMap { $0 > 0 ? $0 : nil },
+                                                fat: fat.flatMap { $0 > 0 ? $0 : nil },
                                                 items: items, source: source))
+    }
+
+    /// Replaces a logged entry's name and figures, keeping when and how it was logged.
+    func updateFood(_ id: UUID, day: String, name: String, kcal: Int, protein: Double?, carbs: Double?,
+                    fat: Double?) {
+        guard kcal > 0, let index = food[day]?.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var entry = food[day]![index]
+        if !trimmed.isEmpty { entry.name = trimmed }
+        entry.kcal = kcal
+        entry.protein = protein.flatMap { $0 > 0 ? $0 : nil }
+        entry.carbs = carbs.flatMap { $0 > 0 ? $0 : nil }
+        entry.fat = fat.flatMap { $0 > 0 ? $0 : nil }
+        // The item breakdown described the old figures; it would now disagree with them.
+        if entry.kcal != food[day]![index].kcal { entry.items = nil }
+        food[day]![index] = entry
     }
 
     /// Logs an earlier meal again, as it was. No request is made.
     func repeatFood(_ entry: FoodEntry, day: String) {
-        addFood(name: entry.name, kcal: entry.kcal, protein: entry.protein, day: day,
-                items: entry.items, source: "repeat")
+        addFood(name: entry.name, kcal: entry.kcal, protein: entry.protein, carbs: entry.carbs, fat: entry.fat,
+                day: day, items: entry.items, source: "repeat")
     }
 
     /// Every meal ever logged, collapsed to one per name and calorie count, with how often it was
@@ -222,6 +245,8 @@ final class WeightPlanStore: ObservableObject {
 
     /// Protein logged for the day, grams (as typed; the calorie buffer does not apply).
     func protein(day: String) -> Double { (food[day] ?? []).reduce(0) { $0 + ($1.protein ?? 0) } }
+    func carbs(day: String) -> Double { (food[day] ?? []).reduce(0) { $0 + ($1.carbs ?? 0) } }
+    func fat(day: String) -> Double { (food[day] ?? []).reduce(0) { $0 + ($1.fat ?? 0) } }
 
     /// Daily protein target, grams.
     var proteinTarget: Double { goalKg * proteinPerKg }

@@ -335,12 +335,30 @@ final class QuietInsightTests: XCTestCase {
         XCTAssertTrue(request.value(forHTTPHeaderField: "anthropic-beta")?.contains(FoodAI.oauthBeta) == true)
     }
 
+    func testEstimateWithCarbsAndFat() throws {
+        var withMacros = meal
+        withMacros["total_carbs_g"] = 61.5
+        withMacros["total_fat_g"] = 14
+        let estimate = try FoodAI.parse(try response(withMacros), status: 200)
+        XCTAssertEqual(estimate.totalCarbsG ?? 0, 61.5, accuracy: 1e-9)
+        XCTAssertEqual(estimate.totalFatG ?? 0, 14, accuracy: 1e-9)
+        // An older estimate without them still reads.
+        XCTAssertNil(try FoodAI.parse(try response(meal), status: 200).totalCarbsG)
+        let required = (FoodAI.schema["required"] as? [String]) ?? []
+        XCTAssertTrue(required.contains("total_carbs_g") && required.contains("total_fat_g"))
+    }
+
+    func testMacroLineLeavesOutWhatIsUnknown() {
+        XCTAssertEqual(QuietVoice.macros(protein: 32, carbs: nil, fat: 12.4), "32 g protein \u{00B7} 12 g fat")
+        XCTAssertEqual(QuietVoice.macros(protein: nil, carbs: nil, fat: nil), "")
+    }
+
     // MARK: Barcode
 
     func testOpenFoodFactsParse() {
         let json = """
         {"product":{"product_name":"Greek yogurt","brands":"Fage, Total","serving_quantity":"170",
-        "nutriments":{"energy-kcal_100g":97,"proteins_100g":"9,0"}}}
+        "nutriments":{"energy-kcal_100g":97,"proteins_100g":"9,0","carbohydrates_100g":4,"fat_100g":5}}}
         """
         let product = OpenFoodFacts.parse(Data(json.utf8), barcode: "5201054017609")
         XCTAssertEqual(product?.name, "Greek yogurt")
@@ -348,6 +366,8 @@ final class QuietInsightTests: XCTestCase {
         XCTAssertEqual(product?.kcal(grams: 170), 165)
         XCTAssertEqual(product?.protein(grams: 170) ?? 0, 15.3, accuracy: 1e-9)
         XCTAssertEqual(product?.defaultGrams, 170)
+        XCTAssertEqual(product?.carbs(grams: 170) ?? 0, 6.8, accuracy: 1e-9)
+        XCTAssertEqual(product?.fat(grams: 170) ?? 0, 8.5, accuracy: 1e-9)
     }
 
     func testOpenFoodFactsWithoutCaloriesIsUnknown() {
