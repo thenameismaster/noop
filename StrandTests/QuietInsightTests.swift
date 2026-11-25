@@ -225,6 +225,39 @@ final class QuietInsightTests: XCTestCase {
         XCTAssertEqual(WeightPlanStore.exerciseMinutes([], restingHR: nil, hrmax: nil), 0)
     }
 
+    // MARK: Learning from the scale
+
+    func testTrendDampsOneHeavyDay() {
+        let day = 86_400.0
+        let readings: [(at: Date, kg: Double)] = [
+            (Date(timeIntervalSince1970: 0), 80), (Date(timeIntervalSince1970: day), 81.5),
+        ]
+        let trend = WeightPlanStore.trend(readings)
+        XCTAssertEqual(trend.first?.kg ?? 0, 80, accuracy: 1e-9)
+        XCTAssertEqual(trend.last?.kg ?? 0, 80.15, accuracy: 1e-9)
+    }
+
+    func testCorrectionNeedsTwoWeeksAndMostDaysLogged() {
+        XCTAssertNil(WeightPlanStore.burnCorrection(spanDays: 10, loggedDays: 10, predictedKcal: 5000,
+                                                    trendLossKg: 0))
+        XCTAssertNil(WeightPlanStore.burnCorrection(spanDays: 21, loggedDays: 10, predictedKcal: 5000,
+                                                    trendLossKg: 0))
+    }
+
+    func testSlowerLossThanPredictedLowersTheBurn() {
+        // 28 days logged at a predicted 500 kcal deficit a day would lose 1.82 kg; the trend lost 0.91 kg,
+        // half that, so the formulas over-estimate by 250 a day, shrunk by 28 / 49 to about 143.
+        let correction = WeightPlanStore.burnCorrection(spanDays: 28, loggedDays: 28, predictedKcal: 14_000,
+                                                        trendLossKg: 14_000 / 2 / WeightPlanStore.kcalPerKgFat)
+        XCTAssertEqual(correction ?? 0, 250 * 28 / 49, accuracy: 1e-6)
+    }
+
+    func testFasterLossRaisesTheBurnWithinLimits() {
+        let correction = WeightPlanStore.burnCorrection(spanDays: 42, loggedDays: 42, predictedKcal: 0,
+                                                        trendLossKg: 10)
+        XCTAssertEqual(correction ?? 0, -WeightPlanStore.calibrationLimit, accuracy: 1e-9)
+    }
+
     // MARK: Food estimate
 
     private func response(_ estimate: [String: Any], stop: String = "end_turn") throws -> Data {

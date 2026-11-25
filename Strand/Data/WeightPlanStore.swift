@@ -66,6 +66,11 @@ final class WeightPlanStore: ObservableObject {
     /// Minutes of exercise-level heart rate per local day. Steps taken in those minutes are already
     /// paid for by the workout energy, so they are taken off the day's step count.
     @Published private(set) var exerciseMinByDay: [String: Double] { didSet { save(exerciseMinByDay, K.exercise) } }
+    /// Learned from the scale: kcal a day the formulas over-estimate this wearer's burn by (negative
+    /// when they under-estimate). Taken off every day's maintenance. 0 until there is enough history.
+    @Published private(set) var burnCorrection: Double { didSet { d.set(burnCorrection, forKey: K.correction) } }
+    /// Logged days the correction was learned from, 0 when it is not in use.
+    @Published private(set) var burnCorrectionDays: Int { didSet { d.set(burnCorrectionDays, forKey: K.correctionDays) } }
     /// Packaged foods already looked up by barcode, so a second scan needs no request.
     @Published private(set) var products: [String: FoodProduct] { didSet { save(products, K.products) } }
 
@@ -79,6 +84,7 @@ final class WeightPlanStore: ObservableObject {
         static let weighIns = "noop.weightPlan.weighIns", active = "noop.weightPlan.activeByDay"
         static let products = "noop.weightPlan.products"
         static let steps = "noop.weightPlan.stepsByDay", exercise = "noop.weightPlan.exerciseMinByDay"
+        static let correction = "noop.weightPlan.burnCorrection", correctionDays = "noop.weightPlan.burnCorrectionDays"
     }
 
     private init() {
@@ -97,6 +103,8 @@ final class WeightPlanStore: ObservableObject {
         products = Self.load(d, K.products) ?? [:]
         stepsByDay = Self.load(d, K.steps) ?? [:]
         exerciseMinByDay = Self.load(d, K.exercise) ?? [:]
+        burnCorrection = d.object(forKey: K.correction) as? Double ?? 0
+        burnCorrectionDays = d.integer(forKey: K.correctionDays)
         startDay = d.string(forKey: K.startDay) ?? Repository.localDayKey(Date())
     }
 
@@ -349,13 +357,94 @@ final class WeightPlanStore: ObservableObject {
     /// A finished day's burn before workouts, from the steps counted that day.
     func maintenance(day: String, bmr: Double, weightKg: Double, heightCm: Double) -> Double {
         Self.maintenance(bmr: bmr, netSteps: netSteps(day: day), weightKg: weightKg, heightCm: heightCm)
+            - burnCorrection
+    }
+
+    // MARK: Learning from the scale
+    //
+    // The formulas above are population averages, good to perhaps 10–15% for any one person, and food
+    // logs run low. The scale settles both: if the trend weight fell more slowly than the logged
+    // deficits predicted, the wearer burns less (or eats more) than the plan thinks, by an amount the
+    // gap fixes. One correction absorbs both errors, which is what matters for what to eat.
+
+    /// The smoothed weight at each weigh-in: an exponential moving average that moves 10% of the way
+    /// to each new reading per day elapsed, so a day of water weight barely shifts it.
+    nonisolated static func trend(_ readings: [(at: Date, kg: Double)]) -> [(at: Date, kg: Double)] {
+        let ordered = readings.sorted { $0.at < $1.at }
+        guard let first = ordered.first else { return [] }
+        var value = first.kg, last = first.at
+        return ordered.map { reading in
+            let days = max(0, reading.at.timeIntervalSince(last) / 86_400)
+            value += (1 - pow(0.9, max(days, 1))) * (reading.kg - value)
+            last = reading.at
+            return (reading.at, value)
+        }
+    }
+
+    /// Minimum span between the two trend readings compared.
+    nonisolated static let calibrationMinDays = 14
+    /// Share of that span that must have food logged.
+    nonisolated static let calibrationMinCoverage = 0.7
+    /// The largest correction ever applied, either way.
+    nonisolated static let calibrationLimit = 600.0
+
+    /// The burn correction from one comparison. `predictedKcal` is the summed burn minus food over
+    /// the `loggedDays` days with food logged; `trendLossKg` is how much the trend weight actually fell
+    /// over `spanDays`. Unlogged days are assumed to look like logged ones. Shrunk toward zero while the
+    /// span is short, since three weeks of scale noise can still look like a few hundred kcal a day.
+    nonisolated static func burnCorrection(spanDays: Int, loggedDays: Int, predictedKcal: Double,
+                                           trendLossKg: Double) -> Double? {
+        guard spanDays >= calibrationMinDays, loggedDays > 0,
+              Double(loggedDays) >= calibrationMinCoverage * Double(spanDays) else { return nil }
+        let predictedPerDay = predictedKcal / Double(loggedDays)
+        let actualPerDay = trendLossKg * kcalPerKgFat / Double(spanDays)
+        let shrink = Double(spanDays) / Double(spanDays + 21)
+        return min(max((predictedPerDay - actualPerDay) * shrink, -calibrationLimit), calibrationLimit)
+    }
+
+    /// Re-learns `burnCorrection` from the last six weeks of the plan's weigh-ins (the plan's start
+    /// weight counts as the first). Leaves it at 0 when there is not yet enough to go on.
+    func recalibrate(heightCm: Double, age: Int, male: Bool, now: Date = Date()) {
+        var correction = 0.0, days = 0
+        defer {
+            if burnCorrection != correction { burnCorrection = correction }
+            if burnCorrectionDays != days { burnCorrectionDays = days }
+        }
+        guard configured else { return }
+        var readings: [(at: Date, kg: Double)] = [(PlanDayNoon.date(startDay), startKg)]
+        readings += weighIns.filter { Repository.localDayKey($0.at) >= startDay }.map { ($0.at, $0.kg) }
+        let trend = Self.trend(readings)
+        guard let end = trend.last,
+              let windowStart = Calendar.current.date(byAdding: .day, value: -42, to: end.at),
+              let begin = trend.first(where: { $0.at >= windowStart }) else { return }
+        let from = Repository.localDayKey(begin.at), to = Repository.localDayKey(end.at)
+        let span = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: begin.at),
+                                                   to: Calendar.current.startOfDay(for: end.at)).day ?? 0
+        let logged = loggedDays.filter { $0 >= from && $0 < to }
+        let bmr = Self.bmr(weightKg: begin.kg, heightCm: heightCm, age: age, male: male)
+        let predicted = logged.reduce(0.0) { sum, day in
+            let raw = Self.maintenance(bmr: bmr, netSteps: netSteps(day: day), weightKg: begin.kg, heightCm: heightCm)
+            return sum + dayBurn(maintenance: raw, activeKcal: activeByDay[day] ?? 0) - eaten(day: day)
+        }
+        guard let learned = Self.burnCorrection(spanDays: span, loggedDays: logged.count, predictedKcal: predicted,
+                                                trendLossKg: begin.kg - end.kg) else { return }
+        correction = learned
+        days = logged.count
+    }
+
+    /// The trend weight at each of the plan's weigh-ins, the start weight first.
+    var trendWeighIns: [(at: Date, kg: Double)] {
+        guard configured else { return [] }
+        var readings: [(at: Date, kg: Double)] = [(PlanDayNoon.date(startDay), startKg)]
+        readings += weighIns.filter { Repository.localDayKey($0.at) >= startDay }.map { ($0.at, $0.kg) }
+        return Self.trend(readings)
     }
 
     func budget(weightKg: Double, heightCm: Double, age: Int, male: Bool,
                 activeKcal: Double, eaten: Double, plannedNetSteps: Double?) -> Budget {
         let bmr = Self.bmr(weightKg: weightKg, heightCm: heightCm, age: age, male: male)
         let maintenance = Self.maintenance(bmr: bmr, netSteps: plannedNetSteps, weightKg: weightKg,
-                                           heightCm: heightCm)
+                                           heightCm: heightCm) - burnCorrection
         let deficit = Self.requiredDeficit(weightKg: weightKg, goalKg: goalKg, by: targetDate)
         let share = min(max(workoutShare, 0), 1)
         // Never plan food below a safe floor; whatever the floor blocks moves onto the workout target.
@@ -419,13 +508,13 @@ final class WeightPlanStore: ObservableObject {
     /// workout energy the strap has measured so far. `netSteps == nil` means no step count, and the
     /// sedentary multiplier is prorated instead.
     nonisolated static func burnedSoFar(bmr: Double, netSteps: Double?, weightKg: Double, heightCm: Double,
-                                        activeKcal: Double, now: Date,
+                                        activeKcal: Double, correction: Double = 0, now: Date,
                                         calendar: Calendar = .current) -> Double {
         let start = calendar.startOfDay(for: now)
         let end = calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86_400)
         let length = end.timeIntervalSince(start)
         let fraction = length > 0 ? min(max(now.timeIntervalSince(start) / length, 0), 1) : 1
-        let base = bmr * (netSteps == nil ? sedentaryFactor : stepBaseFactor) * fraction
+        let base = (bmr * (netSteps == nil ? sedentaryFactor : stepBaseFactor) - correction) * fraction
         let walked = netSteps.map { stepKcal(steps: $0, weightKg: weightKg, heightCm: heightCm) } ?? 0
         return base + walked + max(0, activeKcal)
     }
@@ -438,6 +527,16 @@ final class WeightPlanStore: ObservableObject {
 
     private static func load<T: Decodable>(_ d: UserDefaults, _ key: String) -> T? {
         d.data(forKey: key).flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+    }
+}
+
+/// Local noon of a `yyyy-MM-dd` day key, safely inside that day.
+enum PlanDayNoon {
+    static func date(_ dayKey: String) -> Date {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter.date(from: "\(dayKey) 12:00") ?? Date()
     }
 }
 
@@ -482,13 +581,13 @@ struct WeightPlanSnapshot {
         // With a step history, a morning before the first count is zero steps, not "no step source".
         let todayNet = plan.netSteps(day: day) ?? (planned != nil ? 0 : nil)
         let walked = WeightPlanStore.maintenance(bmr: budget.bmr, netSteps: todayNet, weightKg: base.kg,
-                                                 heightCm: profile.heightCm)
+                                                 heightCm: profile.heightCm) - plan.burnCorrection
         let burned = plan.dayBurn(maintenance: max(budget.maintenance, walked), activeKcal: activeKcal)
         let todayLogged = !plan.entries(day: day).isEmpty
         let todayLoss = todayLogged ? (burned - plan.eaten(day: day)) / WeightPlanStore.kcalPerKgFat : 0
         let soFar = WeightPlanStore.burnedSoFar(bmr: budget.bmr, netSteps: todayNet, weightKg: base.kg,
                                                 heightCm: profile.heightCm, activeKcal: activeKcal,
-                                                now: now)
+                                                correction: plan.burnCorrection, now: now)
         return WeightPlanSnapshot(dayKey: day, budget: budget, burnedSoFar: soFar, dayBurn: burned,
                                   weightKg: base.kg, heightCm: profile.heightCm,
                                   estimateKg: base.kg - todayLoss,
@@ -508,6 +607,7 @@ struct WeightPlanSnapshot {
         guard let earliest = cal.date(byAdding: .day, value: -120, to: today) else { return }
         let points = await repo.resolvedSteps(from: Repository.localDayKey(earliest), to: todayKey).points
         plan.mergeSteps(Dictionary(points.map { ($0.day, $0.value) }, uniquingKeysWith: { _, last in last }))
+        defer { plan.recalibrate(heightCm: profile.heightCm, age: profile.age, male: profile.sex != "female") }
 
         let hrmax = Double(profile.hrMax)
         plan.setExerciseMinutes(WeightPlanStore.exerciseMinutes(

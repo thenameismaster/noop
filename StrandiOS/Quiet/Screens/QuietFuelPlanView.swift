@@ -21,7 +21,7 @@ private struct QuietPlanPreview {
             bmr: WeightPlanStore.bmr(weightKg: currentKg, heightCm: profile.heightCm, age: profile.age,
                                      male: male),
             netSteps: WeightPlanStore.shared.plannedNetSteps(beforeDay: Repository.localDayKey(Date())),
-            weightKg: currentKg, heightCm: profile.heightCm)
+            weightKg: currentKg, heightCm: profile.heightCm) - WeightPlanStore.shared.burnCorrection
         deficit = WeightPlanStore.requiredDeficit(weightKg: currentKg, goalKg: goalKg, by: target)
         let floor: Double = male ? 1500 : 1200
         let wanted = deficit * (1 - min(max(workoutShare, 0), 1))
@@ -182,7 +182,9 @@ struct QuietFuelPlanView: View {
             .tint(Quiet.mint)
             .frame(minHeight: Quiet.rowHeight)
             .padding(.top, 8)
-            Text(String(localized: "Daily needs use your height, age and sex from your profile."))
+            Text(plan.burnCorrectionDays > 0
+                 ? String(localized: "Daily needs use your height, age, sex and steps, tuned by \(Int(abs(plan.burnCorrection).rounded())) kcal a day to match your weigh-ins.")
+                 : String(localized: "Daily needs use your height, age, sex and steps. Weigh in now and then and they tune themselves to you."))
                 .font(QuietType.caption)
                 .foregroundStyle(Quiet.textSecondary)
                 .padding(.top, 4)

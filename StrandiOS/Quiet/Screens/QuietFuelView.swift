@@ -132,14 +132,15 @@ struct QuietFuelView: View {
             .padding(.bottom, 8)
     }
 
-    /// The plan as points: the start, each real weigh-in since, and today's estimate.
+    /// The plan as points: the start, the trend at each weigh-in since, and today's estimate.
     private func trajectory(_ snap: WeightPlanSnapshot) -> (history: [QuietTrajectory.Point], now: QuietTrajectory.Point) {
         let start = QuietData.noon(of: plan.startDay)
         let total = Double(max(1, QuietData.daysBetween(start, plan.targetDate)))
         func progress(_ date: Date) -> Double { Double(max(0, QuietData.daysBetween(start, date))) / total }
+        // The smoothed trend, not the raw readings: a day of water weight should not read as a setback.
         var history = [QuietTrajectory.Point(t: 0, kg: plan.startKg)]
-        for weighIn in plan.weighIns.sorted(by: { $0.at < $1.at }) where progress(weighIn.at) > 0 {
-            history.append(QuietTrajectory.Point(t: progress(weighIn.at), kg: weighIn.kg))
+        for point in plan.trendWeighIns.dropFirst() where progress(point.at) > 0 {
+            history.append(QuietTrajectory.Point(t: progress(point.at), kg: point.kg))
         }
         return (history, QuietTrajectory.Point(t: progress(Date()), kg: snap.estimateKg))
     }
