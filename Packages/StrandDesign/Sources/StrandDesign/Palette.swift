@@ -26,6 +26,22 @@ public extension Color {
         self.init(.sRGB, red: c.r, green: c.g, blue: c.b, opacity: c.a)
     }
 
+    /// Like `init(light:dark:)`, with a third value used in place of `dark` while
+    /// `NoopVisualStyle.quietDark` is on (iOS only; every other platform ignores it).
+    init(light: String, dark: String, quiet: String) {
+        #if canImport(UIKit) && !os(watchOS)
+        let components = (light: Color.sRGBComponents(hex: light), dark: Color.sRGBComponents(hex: dark),
+                          quiet: Color.sRGBComponents(hex: quiet))
+        self.init(UIColor { trait in
+            let c = trait.userInterfaceStyle != .dark ? components.light
+                : NoopVisualStyle.quietDark ? components.quiet : components.dark
+            return UIColor(red: CGFloat(c.r), green: CGFloat(c.g), blue: CGFloat(c.b), alpha: CGFloat(c.a))
+        })
+        #else
+        self.init(light: light, dark: dark)
+        #endif
+    }
+
     /// A colour that resolves to `light` or `dark` (both hex strings) per the active appearance.
     /// Backed by a `UIColor`/`NSColor` dynamic provider, so a single token automatically re-resolves
     /// at every one of its call sites when the colour scheme flips — no per-view environment plumbing.
