@@ -8,16 +8,16 @@ final class BaselinesTests: XCTestCase {
         XCTAssertEqual(s.baseline, 50.0, accuracy: 1e-9)
         XCTAssertEqual(s.spread, Baselines.hrvCfg.floorSpread, accuracy: 1e-9)
         XCTAssertEqual(s.nValid, 1)
-        XCTAssertEqual(s.status, .calibrating)
+        XCTAssertEqual(s.status, .provisional, "one night is enough to show an early score")
     }
 
     func testColdStartStatusProgression() {
-        // 3 nights → calibrating; 4 → provisional; 14 → trusted.
-        var s = Baselines.foldHistory(Array(repeating: 50.0, count: 3), cfg: Baselines.hrvCfg)
+        // 0 nights → calibrating; 1 → provisional (an early score); 14 → trusted.
+        var s = Baselines.foldHistory([nil, nil], cfg: Baselines.hrvCfg)
         XCTAssertEqual(s.status, .calibrating)
         XCTAssertFalse(s.usable)
 
-        s = Baselines.foldHistory(Array(repeating: 50.0, count: 4), cfg: Baselines.hrvCfg)
+        s = Baselines.foldHistory([50.0], cfg: Baselines.hrvCfg)
         XCTAssertEqual(s.status, .provisional)
         XCTAssertTrue(s.usable)
 

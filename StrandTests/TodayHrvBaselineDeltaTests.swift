@@ -76,9 +76,10 @@ final class TodayHrvBaselineDeltaTests: XCTestCase {
     // MARK: the seed gate is preserved (no regression to the calibrating behaviour)
 
     func testNotEnoughPriorNights_returnsNil() {
-        // Fewer than Baselines.minNightsSeed valid prior nights → no stable baseline → nil (calibrating).
-        let pct = TodayView.hrvBaselineDeltaPct(today: 69, priorHrvs: [55, 60, 56])
-        XCTAssertNil(pct, "below the seed gate the delta must stay nil (mid-calibration)")
+        // No valid prior night → no baseline at all → nil. One prior night is already enough to show
+        // an early delta, since scores show from the first night.
+        XCTAssertNil(TodayView.hrvBaselineDeltaPct(today: 69, priorHrvs: []))
+        XCTAssertNotNil(TodayView.hrvBaselineDeltaPct(today: 69, priorHrvs: [55]))
     }
 
     func testNonPositiveToday_returnsNil() {

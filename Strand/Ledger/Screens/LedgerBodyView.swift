@@ -183,6 +183,7 @@ struct LedgerBodyView: View {
                     vitalsLedger                 // 3
                     recoveryWeek                 // 4
                     capacitySection              // 4b — hidden until any 90-day figure exists
+                    LedgerBodyWeightSection(topGap: Self.blockTopGap)  // 4c — hidden until a weight plan exists
 
                     // 5 — renders NOTHING when the illness watch is quiet, and takes no space with
                     // it: the block's own 16pt top gap lives inside the note, so a quiet screen ends

@@ -17,6 +17,12 @@ NOOP builds on prior community reverse-engineering and interoperability work:
   `fd4b0001-…`, CRC16-Modbus header, CLIENT_HELLO, and the "puffin" packet types)
   that NOOP's `DeviceFamily` Whoop-5 path and `whoop5_protocol.json` are ported from.
 
+## Weight plan (Ledger "Fuel")
+- **`hackyguru/zhoop`** — a weight-loss fork of NOOP. The calorie allowance, food log, deficit-as-fat
+  and goal-by-date math in `WeightPlanStore` is ported from its `CutPlanStore` (same PolyForm
+  Noncommercial 1.0.0 license) and redrawn in the Ledger design system. Its profile seeding and
+  automatic profile-weight overwrite were not carried over.
+
 ## Xiaomi Smart Band (Mi Band) import
 - **`artyomxx/xiaomi-band-ios-export`** — documented the Mi Fitness iOS app's on-device
   SQLite layout (`DataBase/<user_id>/de/<user_id>.db`, JSON `value` columns, the `*_day`

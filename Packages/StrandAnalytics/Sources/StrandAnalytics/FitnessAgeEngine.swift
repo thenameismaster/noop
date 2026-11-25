@@ -194,7 +194,7 @@ public struct FitnessAgeReadiness: Equatable, Sendable {
 
 extension FitnessAgeEngine {
     /// Minimum nights of resting-HR before the headline can be computed at all.
-    public static let minCoverageDays = 4
+    public static let minCoverageDays = 1
     /// Coverage at/above which an input reads as fully satisfied (a "confident" week).
     public static let goodCoverageDays = 6
 

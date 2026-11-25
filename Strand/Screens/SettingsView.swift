@@ -1861,6 +1861,7 @@ struct SettingsView: View {
     /// model — a 4.0 owner still needs the export to share decoded streams. The SpO2 candidate card is
     /// split out the same way (see `spo2CandidateCard`'s comment) — it is NOT WHOOP-5/MG-specific.
     @ViewBuilder private var experimentalCard: some View {
+        quietUICard
         ledgerUICard
         auroraUICard
         liquidTodayCard
@@ -1927,6 +1928,29 @@ struct SettingsView: View {
     /// Ledger UI — the "Athlete's Ledger" redesign. Additive and default OFF, exactly like Aurora, and
     /// it TAKES PRECEDENCE over Aurora when both are on (the shells read the same rule). Same key the
     /// iOS tab shell (`RootTabView`) and the macOS shell (`RootView`) read.
+    @AppStorage(QuietFlags.enabledKey) private var quietUIEnabled = true
+    private var quietUICard: some View {
+        SettingsSection(
+            icon: "circle.lefthalf.filled",
+            title: "Quiet UI",
+            blurb: "Five calm screens: Today, Sleep, Train, Fuel and Trends. One number, one sentence and one line each. Same numbers, same live data."
+        ) {
+            VStack(alignment: .leading, spacing: NoopMetrics.rowSpacing) {
+                Toggle(isOn: $quietUIEnabled) {
+                    Text("Quiet UI")
+                        .font(StrandFont.subhead)
+                        .foregroundStyle(StrandPalette.textPrimary)
+                }
+                .toggleStyle(.switch)
+                .tint(StrandPalette.accent)
+                Text("Turn off to return to the Ledger interface.")
+                    .font(StrandFont.caption)
+                    .foregroundStyle(StrandPalette.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
     @AppStorage(LedgerFlags.ledgerUIEnabledKey) private var ledgerUIEnabled = true
     private var ledgerUICard: some View {
         SettingsSection(

@@ -41,22 +41,26 @@ final class ChargeBreakdownWiringTests: XCTestCase {
     ///
     /// The gate is not in this file: `RecoveryScorer.chargeDrivers` applies it (#1990). This pins the end
     /// of the path, the surface a user actually sees.
-    func testRhrRowIsAbsentWhenTheRestingHrBaselineIsNotUsable() {
+    func testRhrRowShowsFromItsFirstReading() {
         let history = (1...6).map { day(String(format: "2026-01-%02d", $0), rhr: nil) }
         let today = day("2026-01-07", rhr: 55)
         let out = breakdown(history + [today], row: today)
         let labels = (out?.drivers ?? []).map(\.label)
         XCTAssertTrue(labels.contains("Heart rate variability"),
                       "the HRV baseline is real, so its row must still be there: \(labels)")
-        XCTAssertFalse(labels.contains("Resting heart rate"),
-                       "no usable resting-HR baseline, so no RHR row: \(labels)")
+        // Scores show from the first night: one resting-HR reading is already an (early) baseline,
+        // so the row appears with that night as its own reference.
+        XCTAssertTrue(labels.contains("Resting heart rate"),
+                      "one resting-HR night is enough for an early row: \(labels)")
     }
 
-    /// Two nights only: the HRV baseline is not usable yet, so there are no honest drivers and the sheet
-    /// hides rather than showing fabricated rows.
-    func testColdStartHistoryProducesNoBreakdown() {
-        let days = [day("2026-01-01"), day("2026-01-02")]
-        XCTAssertNil(breakdown(days, row: days[1]))
+    /// One night only: the breakdown shows from the first night, each driver reading against that same
+    /// night, so the change it reports is zero rather than invented.
+    func testColdStartHistoryShowsAnEarlyBreakdownWithNoChange() {
+        let days = [day("2026-01-01")]
+        let out = breakdown(days, row: days[0])
+        XCTAssertNotNil(out)
+        XCTAssertEqual(out?.drivers.first(where: { $0.label == "Heart rate variability" })?.deltaPoints, 0)
     }
 
     /// The usable-baseline half of the pair: a real history banks both baselines, so both rows appear and

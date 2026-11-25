@@ -21,7 +21,7 @@ public enum PreSleepHeartRateFeedback {
                                               halfLifeS: 21)
     public static let defaultPreSleepWindowSeconds = 30 * 60
     public static let defaultMinimumValidSamples = 10
-    public static let minimumBaselineNights = Baselines.minNightsSeed
+    public static let minimumBaselineNights = Baselines.earlyScoringNights
 
     /// A prior eligible pre-sleep observation. Callers persist/assemble history; this pure slice does
     /// not write, schedule a prompt, or penalize a missing night.

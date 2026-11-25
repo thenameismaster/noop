@@ -94,8 +94,15 @@ public enum Baselines {
     public static let winsorK: Double = 3.0
     /// Hard-reject gate: drop the night if > HARD_OUTLIER_K × spread away.
     public static let hardOutlierK: Double = 5.0
-    /// Minimum valid nights before "provisionally" trusted.
-    public static let minNightsSeed: Int = 4
+    /// Minimum valid nights before "provisionally" trusted. One: scores and bands show from the
+    /// first night, marked as early, and sharpen as nights accumulate. The first nights are kept
+    /// honest by `earlyScoringNights` (a widened scoring spread) and `earlyAdaptNights` (fast
+    /// center adaptation, no hard-outlier rejection), not by withholding the number.
+    public static let minNightsSeed: Int = 1
+    /// Nights below which a baseline's spread is widened for SCORING, so a one- or two-night
+    /// baseline cannot swing a score to its extremes on ordinary night-to-night variation. From
+    /// this many nights on, scoring is exactly as it was when four nights were required.
+    public static let earlyScoringNights: Int = 4
     /// Minimum valid nights before fully trusted.
     public static let minNightsTrust: Int = 14
     /// Missing-night count after which a baseline is marked stale.
@@ -343,7 +350,7 @@ public enum Baselines {
         guard let state = state else {
             if let v = value, cfg.minVal <= v && v <= cfg.maxVal {
                 return BaselineState(baseline: v, spread: cfg.floorSpread, nValid: 1,
-                                     nightsSinceUpdate: 0, status: .calibrating)
+                                     nightsSinceUpdate: 0, status: computeStatus(nValid: 1, nightsSinceUpdate: 0))
             }
             let seed = (cfg.minVal + cfg.maxVal) / 2.0
             return BaselineState(baseline: seed, spread: cfg.floorSpread, nValid: 0,
@@ -398,7 +405,7 @@ public enum Baselines {
         // First real value after a None-placeholder seed: treat as clean first night.
         if state.nValid == 0 {
             return BaselineState(baseline: value, spread: cfg.floorSpread, nValid: 1,
-                                 nightsSinceUpdate: 0, status: .calibrating)
+                                 nightsSinceUpdate: 0, status: computeStatus(nValid: 1, nightsSinceUpdate: 0))
         }
 
         // Step 1: Winsorized EWMA update.

@@ -268,8 +268,14 @@ public enum RecoveryScorer {
         public init(mean: Double, spread: Double) {
             self.mean = mean; self.spread = spread
         }
+        /// A baseline from a fold. While the baseline is younger than `Baselines.earlyScoringNights`
+        /// its spread is widened (×4 on night one, ×3, ×2, then as folded), so an early score leans
+        /// toward the middle and firms up as nights arrive, instead of reading a single night's
+        /// floor-tight spread as certainty.
         public init(_ state: BaselineState) {
-            self.mean = state.baseline; self.spread = state.spread
+            self.mean = state.baseline
+            let early = max(0, Baselines.earlyScoringNights - state.nValid)
+            self.spread = state.spread * Double(1 + early)
         }
     }
 

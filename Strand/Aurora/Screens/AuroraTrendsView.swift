@@ -763,6 +763,8 @@ struct AuroraTrendsView: View {
 
     private static let barLabelFormatter: DateFormatter = {
         let f = DateFormatter()
+        // UTC to match `dayParser`, or each bar is labelled with the previous day west of UTC.
+        f.timeZone = TimeZone(identifier: "UTC")
         f.setLocalizedDateFormatFromTemplate("d")
         return f
     }()

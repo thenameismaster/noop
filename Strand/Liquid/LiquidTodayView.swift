@@ -2819,6 +2819,10 @@ extension LiquidTodayView {
         /// `ScoreStatePill`. Reuses classic's String Catalog key verbatim — one entry serves both screens.
         var calibrationDetail: String? {
             guard case .calibrating(let nights) = self else { return nil }
+            // Scores show from the first night, so the only calibrating state is "no night yet".
+            if Baselines.minNightsSeed <= 1 {
+                return String(localized: "Your first score lands after one night of wear.")
+            }
             return String(localized: "Learning your baseline, \(nights) of \(Baselines.minNightsSeed) nights.")
         }
 

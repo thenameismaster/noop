@@ -127,12 +127,10 @@ final class LiquidChargeCarryTests: XCTestCase {
     /// in their first `Baselines.minNightsSeed` nights reads identical calibration progress on both Today
     /// screens — before this, Liquid dropped the count and showed a bare "Calibrating".
     func testCalibratingCarriesTheClassicNightCountCopy() {
-        XCTAssertEqual(Display.calibrating(nights: 2).calibrationDetail,
-                       "Learning your baseline, 2 of 4 nights.",
-                       "Liquid must mirror TodayView.calibrationDetail's copy verbatim (\(Baselines.minNightsSeed)-night seed)")
+        // Scores show from the first night, so calibrating only ever means "no night yet".
         XCTAssertEqual(Display.calibrating(nights: 0).calibrationDetail,
-                       "Learning your baseline, 0 of 4 nights.",
-                       "night zero still reads honestly with its count, never a bare 'Calibrating'")
+                       "Your first score lands after one night of wear.",
+                       "night zero still reads honestly, never a bare 'Calibrating'")
     }
 
     /// Only the calibrating state owns a synthesis detail line. A scored / carried / no-data day leaves the

@@ -1096,6 +1096,8 @@ private struct MultiTooltip: View {
         // as the Android twin so both localize consistently.
         f.locale = Locale.autoupdatingCurrent
         f.dateFormat = "EEE d MMM yyyy"
+        // UTC to match `compareDayParser`, or the crosshair names the previous day west of UTC.
+        f.timeZone = TimeZone(identifier: "UTC")
         return f
     }()
 

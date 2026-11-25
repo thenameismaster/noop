@@ -454,6 +454,8 @@ private extension LedgerTrendsView {
 
     static let shiftDateFormatter: DateFormatter = {
         let f = DateFormatter()
+        // UTC to match `dayKeyParser`, or a day key prints as the previous day west of UTC.
+        f.timeZone = TimeZone(identifier: "UTC")
         f.setLocalizedDateFormatFromTemplate("MMMd")
         return f
     }()

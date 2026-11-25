@@ -35,6 +35,8 @@ enum TabRoute: Hashable {
     case health
     case hydration
     case coupled
+    /// The Ledger weight plan (calories left, food log, goal), from Today's FUEL and Body's WEIGHT.
+    case fuel
 }
 
 extension View {
@@ -57,6 +59,7 @@ extension View {
             case .health: HealthView()
             case .hydration: HydrationView()
             case .coupled: CoupledView()
+            case .fuel: LedgerFuelView()
             }
         }
     }

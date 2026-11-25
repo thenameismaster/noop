@@ -390,10 +390,10 @@ final class SkinTempAnalyticsTests: XCTestCase {
 
     private let skinCfg = Baselines.metricCfg["skin_temp"]!
 
-    func testColdStartBelowSeedBaselineNotUsable() {
-        // 3 nightly means (< minNightsSeed = 4): still CALIBRATING → skinTempDevC stays nil.
-        let nights: [Double?] = [33.5, 33.6, 33.4]
-        XCTAssertFalse(Baselines.foldHistory(nights, cfg: skinCfg).usable)
+    func testColdStartBaselineUsableFromTheFirstNight() {
+        // Deviation shows from the first night (an early read) and sharpens with more nights.
+        XCTAssertFalse(Baselines.foldHistory([nil], cfg: skinCfg).usable)
+        XCTAssertTrue(Baselines.foldHistory([33.5], cfg: skinCfg).usable)
     }
 
     func testAtSeedUsableElevationShowsPositiveDeviation() {

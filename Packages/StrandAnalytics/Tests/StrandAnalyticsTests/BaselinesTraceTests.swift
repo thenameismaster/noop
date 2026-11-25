@@ -30,7 +30,7 @@ final class BaselinesTraceTests: XCTestCase {
         XCTAssertEqual(
             Baselines.updateTrace(nil, value: 60.0, cfg: hrv, metric: "hrv").lines[0],
             "baseline hrv night=seed value=60.0 spread starts at floor=5.0 "
-            + "(this ONE night fixes the centre) -> mean=60.0 spread=5.0 nValid=1 status=calibrating")
+            + "(this ONE night fixes the centre) -> mean=60.0 spread=5.0 nValid=1 status=provisional")
     }
 
     /// A first night with no usable value seeds the MIDPOINT and leaves nValid at 0 — not a skip.
@@ -46,7 +46,7 @@ final class BaselinesTraceTests: XCTestCase {
         XCTAssertEqual(
             Baselines.updateTrace(s, value: nil, cfg: hrv, metric: "hrv").lines[0],
             "baseline hrv night=missing skip-and-hold nightsSinceUpdate=1 "
-            + "-> mean=60.0 spread=5.0 nValid=1 status=calibrating")
+            + "-> mean=60.0 spread=5.0 nValid=1 status=provisional")
     }
 
     func testImplausibleNightNamesTheBounds() {
@@ -54,7 +54,7 @@ final class BaselinesTraceTests: XCTestCase {
         XCTAssertEqual(
             Baselines.updateTrace(s, value: 999.0, cfg: hrv, metric: "hrv").lines[0],
             "baseline hrv night=implausible value=999.0 bounds=5.0..250.0 skip-and-hold "
-            + "nightsSinceUpdate=1 -> mean=60.0 spread=5.0 nValid=1 status=calibrating")
+            + "nightsSinceUpdate=1 -> mean=60.0 spread=5.0 nValid=1 status=provisional")
     }
 
     /// While young the fold uses the fast half-life and the inflated Winsor band; the line says so.
@@ -64,7 +64,7 @@ final class BaselinesTraceTests: XCTestCase {
             Baselines.updateTrace(s, value: 70.0, cfg: hrv, metric: "hrv").lines[0],
             "baseline hrv night=folded value=70.0 young=yes effSpread=12.5 halfLifeB=3.0 "
             + "winsor=22.5..97.5 clamped=no spread 5.0->5.1 atFloor=no "
-            + "-> mean=62.06 spread=5.1 nValid=2 status=calibrating")
+            + "-> mean=62.06 spread=5.1 nValid=2 status=provisional")
     }
 
     /// A hard outlier is "seen, NOT folded" — the case that otherwise leaves no trace at all.

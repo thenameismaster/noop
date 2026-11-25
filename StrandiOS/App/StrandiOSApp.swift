@@ -1,4 +1,5 @@
 #if os(iOS)
+import ActivityKit
 import SwiftUI
 import StrandDesign
 import UserNotifications
@@ -335,6 +336,19 @@ struct StrandiOSApp: App {
                 .task {
                     watch.activate()
                     await watch.pushLatest(from: model)
+                }
+                // Live Activities are off in this build. End any still showing from an earlier
+                // version, so nothing lingers on the Lock Screen or in the Dynamic Island.
+                .task {
+                    for activity in Activity<NOOPActivityAttributes>.activities {
+                        await activity.end(nil, dismissalPolicy: .immediate)
+                    }
+                    for activity in Activity<LiftActivityAttributes>.activities {
+                        await activity.end(nil, dismissalPolicy: .immediate)
+                    }
+                    for activity in Activity<SyncActivityAttributes>.activities {
+                        await activity.end(nil, dismissalPolicy: .immediate)
+                    }
                 }
         }
         // HealthKit authorization is intentionally NOT requested on launch. The system permission

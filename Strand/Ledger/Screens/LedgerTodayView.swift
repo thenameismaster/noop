@@ -172,6 +172,7 @@ struct LedgerTodayView: View {
                     whySection
                     lastNightSection
                     loadSection
+                    LedgerTodayFuelSection { route = .fuel }
                     coachSection
                 }
                 #if os(macOS)
@@ -544,6 +545,8 @@ struct LedgerTodayView: View {
                                    backTitle: String(localized: "Today"))
         case .sleep:
             SleepView()
+        case .fuel:
+            LedgerFuelView()
         case .none:
             EmptyView()
         }
@@ -680,6 +683,8 @@ private enum LedgerTodayRoute: Hashable {
     /// The classic Sleep screen — reached only as `openSleep()`'s fallback when no host injected a
     /// tab switcher (macOS).
     case sleep
+    /// The weight plan (`LedgerFuelView`), from the FUEL section.
+    case fuel
 }
 
 // MARK: - LiveState-isolated leaf

@@ -81,6 +81,11 @@ struct RootTabView: View {
     /// the newer fork; the key is shared with `SettingsView` and the macOS shell (`RootView`).
     @AppStorage(LedgerFlags.ledgerUIEnabledKey) private var ledgerUIEnabled = true
 
+    /// Quiet UI: the second redesign (one number, one sentence, one line per screen). The default on
+    /// this branch, and it takes precedence over Ledger and Aurora; the Settings switch returns to
+    /// the Ledger shell.
+    @AppStorage(QuietFlags.enabledKey) private var quietUIEnabled = true
+
     /// The navigation path for the Ledger shell's "…" overflow sheet. The Ledger shell has no More
     /// TAB, so the More hub is presented as a sheet and needs a stack of its own — it cannot borrow a
     /// tab's path without letting a sheet push onto a tab that is still on screen behind it.
@@ -107,11 +112,11 @@ struct RootTabView: View {
 
     /// Only the classic shell has a Coach tab. Tag 3 means Activity in the Ledger shell and Sleep in the
     /// Aurora shell, so anything that treats tag 3 as Coach has to ask this first.
-    private var hasCoachTab: Bool { !ledgerUIEnabled && !auroraUIEnabled && coachEnabled }
+    private var hasCoachTab: Bool { !quietUIEnabled && !ledgerUIEnabled && !auroraUIEnabled && coachEnabled }
 
     /// True while `selectedTab == 3` names a tag no tab claims (classic shell, Coach off).
     private var isOnMissingCoachTag: Bool {
-        !ledgerUIEnabled && !auroraUIEnabled && !coachEnabled && selectedTab == 3
+        !quietUIEnabled && !ledgerUIEnabled && !auroraUIEnabled && !coachEnabled && selectedTab == 3
     }
 
     private func leaveMissingCoachTag() {
@@ -157,7 +162,8 @@ struct RootTabView: View {
                 // Today (tab 0) uses horizontal swipe to change DAYS, so tab-swipe is off there.
                 guard selectedTab != 0 else { return }
                 // The Ledger Sleep tab (tab 1) uses horizontal swipe to browse NIGHTS — same carve-out.
-                guard !(ledgerUIEnabled && selectedTab == 1) else { return }
+                // So does the Quiet Sleep tab, which is also tab 1.
+                guard !((ledgerUIEnabled || quietUIEnabled) && selectedTab == 1) else { return }
                 let dx = v.translation.width, dy = v.translation.height
                 guard abs(dx) > 60, abs(dx) > abs(dy) * 1.6 else { return }
                 let next = min(4, max(0, selectedTab + (dx < 0 ? 1 : -1)))
@@ -174,7 +180,15 @@ struct RootTabView: View {
     /// `_ConditionalContent` children with tags for the platform bar to reconcile — and means the
     /// classic shell below is the pre-Aurora expression verbatim.
     @ViewBuilder private var shell: some View {
-        if ledgerUIEnabled { ledgerShell } else if auroraUIEnabled { auroraShell } else { classicShell }
+        if quietUIEnabled {
+            quietShell
+        } else if ledgerUIEnabled {
+            ledgerShell
+        } else if auroraUIEnabled {
+            auroraShell
+        } else {
+            classicShell
+        }
     }
 
     /// The shipped classic shell: Today/Trends/Sleep/Coach/More, with Coach behind its master switch.
@@ -251,6 +265,61 @@ struct RootTabView: View {
         .environment(\.ledgerSwitchTab) { tab in
             ledgerTabBinding.wrappedValue = tab
         }
+    }
+
+    /// The Quiet five-tab shell: Today · Sleep · Train · Fuel · Trends. Like the Ledger shell it is a
+    /// real `TabView` with the system bar hidden, so all five roots stay alive across switches, and a
+    /// word-only bar is drawn per tab through a `safeAreaInset`. Everything outside the five tabs
+    /// (Settings, Devices, Apple Health, the rest of the More list) is the same hub the Ledger shell
+    /// presents, reached from the end of Trends.
+    private var quietShell: some View {
+        TabView(selection: nativeTabSelection) {
+            quietTab(QuietTodayView(),  title: String(localized: "Today"),  path: $tabPaths[0], scrollSignal: scrollTop[0]).tag(QuietTab.today)
+            quietTab(QuietSleepView(),  title: String(localized: "Sleep"),  path: $tabPaths[1], scrollSignal: scrollTop[1]).tag(QuietTab.sleep)
+            quietTab(QuietTrainView(),  title: String(localized: "Train"),  path: $tabPaths[2], scrollSignal: scrollTop[2]).tag(QuietTab.train)
+            quietTab(QuietFuelView(),   title: String(localized: "Fuel"),   path: $tabPaths[3], scrollSignal: scrollTop[3]).tag(QuietTab.fuel)
+            quietTab(QuietTrendsView(), title: String(localized: "Trends"), path: $tabPaths[4], scrollSignal: scrollTop[4]).tag(QuietTab.trends)
+        }
+        .environment(\.quietMoreContent, AnyView(
+            quietMoreHub()
+                .environment(\.ledgerShellActive, false)
+        ))
+        .environment(\.quietSwitchTab) { tab in
+            withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.24)) { selectedTab = tab }
+        }
+    }
+
+    private static let quietTabItems: [QuietTabItem] = [
+        QuietTabItem(id: QuietTab.today, title: String(localized: "Today"), accent: Quiet.mint),
+        QuietTabItem(id: QuietTab.sleep, title: String(localized: "Sleep"), accent: Quiet.lavender),
+        QuietTabItem(id: QuietTab.train, title: String(localized: "Train"), accent: Quiet.amber),
+        QuietTabItem(id: QuietTab.fuel, title: String(localized: "Fuel"), accent: Quiet.mint),
+        QuietTabItem(id: QuietTab.trends, title: String(localized: "Trends"), accent: Quiet.textPrimary),
+    ]
+
+    /// A Quiet tab container: the same stack contract as `ledgerTab` (a path per tab for pop-to-root,
+    /// `tabRouteDestinations()` once per stack, the scroll-to-top token), on the Quiet ground. Metric
+    /// pushes resolve to the Ledger detail screen, the dark one, so a tap-through stays on the night.
+    private func quietTab<V: View>(_ view: V, title: String, path: Binding<NavigationPath>, scrollSignal: Int) -> some View {
+        NavigationStack(path: path) {
+            view
+                .background(Quiet.ground.ignoresSafeArea())
+                .background(LedgerBackSwipeEnabler())
+                .toolbar(.hidden, for: .navigationBar)
+                .toolbar(.hidden, for: .tabBar)
+                .tabRouteDestinations()
+        }
+        .environment(\.scrollToTopSignal, scrollSignal)
+        // The pages hide the system tab bar and lay out under this one (the same finding as the
+        // Ledger shell), so each page keeps the bar's height clear at its foot instead.
+        .environment(\.quietBottomInset, Quiet.tabBarHeight)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            QuietTabBar(selection: $selectedTab, items: Self.quietTabItems,
+                        onReselect: { tag in reselectTab(tag) })
+        }
+        .environment(\.ledgerShellActive, true)
+        .environment(\.ledgerBackTitle, title)
+        .preferredColorScheme(.dark)
     }
 
     /// Bridges `LedgerTabBar`'s `LedgerTab` selection onto the shared integer `selectedTab`, so the
@@ -414,7 +483,11 @@ struct RootTabView: View {
                 }
                 router.requestedDestination = nil
             case .trends:
-                if auroraUIEnabled {
+                if quietUIEnabled || ledgerUIEnabled {
+                    // Tab 1 is Sleep in the Ledger shell; Trends is its last tab. Checked first because
+                    // the Ledger shell wins when both flags are on (see `shell`).
+                    withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.24)) { selectedTab = 4 }
+                } else if auroraUIEnabled {
                     // The Aurora shell has NO Trends tab (tab 1 is Recovery there, so switching to it
                     // would land the user on the wrong screen). Trends lives behind the More hub, so a
                     // deep-link presents it through the shared pillar sheet instead.
@@ -809,6 +882,94 @@ struct RootTabView: View {
         }
     }
 
+    /// The Quiet shell's hub for everything outside its five tabs: the same destinations as the More
+    /// list, pushed through the same `MoreDestination` values, in the Quiet grammar (words only, one
+    /// rule between rows). Settings and Devices lead, since they are what this hub is opened for.
+    private func quietMoreHub() -> some View {
+        NavigationStack(path: $ledgerOverflowPath) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(String(localized: "More"))
+                        .font(QuietType.label)
+                        .tracking(QuietType.labelTracking)
+                        .textCase(.uppercase)
+                        .foregroundStyle(Quiet.textSecondary)
+                        .padding(.top, 28)
+                    QuietSentence(text: String(localized: "Everything else."), font: QuietType.sentenceLarge)
+                        .padding(.top, 10)
+                    quietMoreSection(nil) {
+                        QuietMoreRow("Settings", .settings, first: true)
+                        QuietMoreRow("Apple Health", .appleHealth)
+                        QuietMoreRow("Backup & Sync", .backupSync)
+                    }
+                    // Pushed inside this sheet: the shell's own Devices sheet cannot open over it.
+                    NavigationLink {
+                        DevicesView()
+                            .background(StrandPalette.surfaceBase.ignoresSafeArea())
+                            .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        QuietRow(title: String(localized: "Devices")) {
+                            Text("\u{203A}").font(QuietType.body).foregroundStyle(Quiet.textSecondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    quietMoreSection(String(localized: "Insights")) {
+                        QuietMoreRow("Coach", .coach, first: true)
+                        QuietMoreRow("What Moves You", .insightsHub)
+                        QuietMoreRow("Intelligence", .intelligence)
+                        QuietMoreRow("Insights", .insights)
+                        QuietMoreRow("Explore", .explore)
+                        QuietMoreRow("Compare", .compare)
+                    }
+                    quietMoreSection(String(localized: "Body")) {
+                        QuietMoreRow("Live", .live, first: true)
+                        QuietMoreRow("Workouts", .workouts)
+                        QuietMoreRow("Health", .health)
+                        QuietMoreRow("Lab Book", .labBook)
+                        QuietMoreRow("Stress", .stress)
+                        QuietMoreRow("Breathe", .breathe)
+                        QuietMoreRow("Intervals", .intervals)
+                        QuietMoreRow("Rhythm", .rhythm)
+                    }
+                    quietMoreSection(String(localized: "Data")) {
+                        QuietMoreRow("Your Data, Fused", .fusedRecord, first: true)
+                        QuietMoreRow("Mi Band", .miBand)
+                        QuietMoreRow("Data Sources", .dataSources)
+                        QuietMoreRow("Shortcuts Export", .shortcutsExport)
+                        QuietMoreRow("NOOP Limitations", .noopLimitations)
+                    }
+                    quietMoreSection(String(localized: "App")) {
+                        QuietMoreRow("Alarms", .alarms, first: true)
+                        QuietMoreRow("Automations", .automations)
+                        QuietMoreRow("Test Centre", .testCentre)
+                        QuietMoreRow("Siri & Shortcuts", .siriShortcuts)
+                        QuietMoreRow("Power saving", .powerSaving)
+                    }
+                }
+                .padding(.horizontal, Quiet.margin)
+                .padding(.bottom, 32)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .background(Quiet.ground.ignoresSafeArea())
+            .navigationDestination(for: MoreDestination.self) { route in
+                route.destination
+                    .background(StrandPalette.surfaceBase.ignoresSafeArea())
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbarBackground(.hidden, for: .navigationBar)
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    /// One Quiet hub group: an optional caption, then its rows.
+    private func quietMoreSection<Rows: View>(_ title: String?, @ViewBuilder rows: () -> Rows) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let title { QuietSectionLabel(text: title) }
+            rows()
+        }
+        .padding(.top, Quiet.blockGap)
+    }
+
     /// One Ledger overflow group: hairline rule, overline header, rows.
     private func ledgerMoreSection<Rows: View>(_ title: String, first: Bool = false,
                                                @ViewBuilder rows: () -> Rows) -> some View {
@@ -931,6 +1092,37 @@ private enum MoreDestination: Hashable {
 /// One Ledger overflow row: a tertiary line icon in a fixed column, the title, a chevron — a
 /// value-pushing `NavigationLink` like `MoreRow`, drawn in the Ledger row idiom (44pt min height,
 /// hairline beneath, no card).
+/// A row in the Quiet hub: the destination's name and a chevron, nothing else.
+private struct QuietMoreRow: View {
+    let title: LocalizedStringKey
+    let destination: MoreDestination
+    var first = false
+
+    init(_ title: LocalizedStringKey, _ destination: MoreDestination, first: Bool = false) {
+        self.title = title
+        self.destination = destination
+        self.first = first
+    }
+
+    var body: some View {
+        NavigationLink(value: destination) {
+            HStack(spacing: 12) {
+                Text(title)
+                    .font(QuietType.body)
+                    .foregroundStyle(Quiet.textPrimary)
+                Spacer(minLength: 8)
+                Text("\u{203A}")
+                    .font(QuietType.body)
+                    .foregroundStyle(Quiet.textSecondary)
+            }
+            .frame(minHeight: Quiet.rowHeight)
+            .overlay(alignment: .top) { if !first { QuietRule(soft: true) } }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 private struct LedgerMoreRow: View {
     let title: LocalizedStringKey
     let icon: String

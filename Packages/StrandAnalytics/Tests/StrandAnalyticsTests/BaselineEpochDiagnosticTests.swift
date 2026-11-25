@@ -45,6 +45,9 @@ final class BaselineEpochDiagnosticTests: XCTestCase {
         let d = Baselines.epochDropDiagnostic(dayKeys: allDays, baselineEpoch: 1_784_505_600)
         XCTAssertEqual(d.dropped, 12)
         XCTAssertEqual(state.nValid, 3)
-        XCTAssertFalse(state.usable, "3 < minNightsSeed(4) → Charge stays nil, exactly as reported")
+        // Since scores show from night one, three surviving nights are already usable: the
+        // recalibration no longer leaves Charge blank, it leaves it early.
+        XCTAssertTrue(state.usable, "3 >= minNightsSeed(1): Charge shows, marked early")
+        XCTAssertLessThan(state.nValid, Baselines.earlyScoringNights)
     }
 }

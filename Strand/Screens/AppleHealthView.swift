@@ -114,6 +114,8 @@ struct AppleHealthView: View {
 
     private static let spanFormatter: DateFormatter = {
         let f = DateFormatter()
+        // UTC to match `dayParser`, or a day key prints as the previous day west of UTC.
+        f.timeZone = TimeZone(identifier: "UTC")
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "d MMM yyyy"
         return f
@@ -121,6 +123,8 @@ struct AppleHealthView: View {
 
     private static let asOfFormatter: DateFormatter = {
         let f = DateFormatter()
+        // UTC to match `dayParser`, or a day key prints as the previous day west of UTC.
+        f.timeZone = TimeZone(identifier: "UTC")
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "d MMM"
         return f

@@ -145,7 +145,9 @@ public extension DaytimeStress {
         }
         let hrState = Baselines.foldHistory(hrAggs, cfg: Baselines.daytimeHRCfg)
         let rmssdState = Baselines.foldHistory(rmssdAggs, cfg: Baselines.daytimeRMSSDCfg)
-        return (hrState, rmssdState.usable ? rmssdState : nil)
+        // Gated on `earlyScoringNights`, not `.usable`: nightly scores show from night one, but a
+        // daytime stress baseline from one or two days is not one to z-score against.
+        return (hrState, rmssdState.nValid >= Baselines.earlyScoringNights ? rmssdState : nil)
     }
 
     /// The scoring mode to hand `analyze` for TODAY, decided from the trailing daytime `history`:
@@ -164,7 +166,7 @@ public extension DaytimeStress {
     /// Twin of Kotlin `DaytimeBaselines.scoringModeFromAggregates`.
     static func scoringModeFromAggregates(_ aggregates: [(hr: Double?, rmssd: Double?)]) -> ScoringMode {
         let baselines = foldAggregates(aggregates)
-        guard baselines.hr.usable else { return .dayRelative }
+        guard baselines.hr.nValid >= Baselines.earlyScoringNights else { return .dayRelative }
         // RMSSD stays out of the LIVE score until it has its own validation pass — see
         // `DaytimeStress.daytimeRMSSDScoringEnabled`. The baseline is still folded above (so the
         // machinery + tests exercise the real path); it just doesn't reach scoring while gated off.
