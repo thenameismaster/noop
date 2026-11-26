@@ -59,6 +59,9 @@ struct StrandiOSApp: App {
         // The Quiet shell re-colours the shared palette so the screens it opens match it. Read before
         // the first view resolves a colour.
         NoopVisualStyle.quietDark = UserDefaults.standard.object(forKey: QuietFlags.enabledKey) as? Bool ?? true
+        // Workout suggestions are on unless the wearer turns them off: exercise nobody pressed Start
+        // for is offered back in Train. A registered default, so the Settings toggle still decides.
+        UserDefaults.standard.register(defaults: [PuffinExperiment.autoDetectWorkoutsKey: true])
         #if DEBUG
         // DEBUG-only promo-screenshot harness: when launched with `--demo-hour <Int>`, pin Today to that
         // hour's day-cycle scene + a per-hour stat frame. No-op (active stays nil) when the arg is absent.

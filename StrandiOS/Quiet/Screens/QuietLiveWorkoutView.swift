@@ -5,8 +5,9 @@ import WhoopProtocol
 // MARK: - Quiet · Live workout
 //
 // The in-exercise screen: one number (heart rate now), one sentence (the zone and which way it is
-// moving), one line (heart rate through the session against the current zone), then time, distance
-// or average, and strain so far. No tab bar: mid-effort there is one thing to read.
+// moving), one line (heart rate through the session against the current zone), the time spent in each
+// zone so far, then time, distance or average, strain, and peak and calories. No tab bar: mid-effort
+// there is one thing to read, and the rest sits below it.
 
 struct QuietLiveWorkoutView: View {
     let onClose: () -> Void
@@ -46,7 +47,25 @@ struct QuietLiveWorkoutView: View {
     private var sentence: String {
         let recent = (workout?.samples ?? []).suffix(60).map(\.bpm)
         return QuietVoice.live(zone: zone, trend: QuietVoice.liveTrend(recentBPM: Array(recent)),
-                               paused: workout?.isPaused == true)
+                               paused: workout?.isPaused == true, hasHeartRate: model.bpm != nil)
+    }
+
+    /// Seconds in zones 1 to 5 this session.
+    private var zoneSeconds: [Double] {
+        HRZones.timeInZone(workout?.samples ?? [], zoneSet: zoneSet).seconds
+    }
+
+    /// "Peak 172 bpm · 312 kcal", from the session's samples. Empty before the first reading.
+    private var peakAndEnergy: String {
+        guard let workout, !workout.samples.isEmpty else { return "" }
+        var parts: [String] = []
+        if let peak = workout.savedPeak, peak > 0 { parts.append(String(localized: "Peak \(peak) bpm")) }
+        let user = UserProfile(weightKg: profile.weightKg, heightCm: profile.heightCm,
+                               age: Double(profile.age), sex: profile.sex)
+        let kcal = Calories.estimateBoutCalories(workout.samples, profile: user, hrmax: Double(profile.hrMax),
+                                                 restingHR: nil).0
+        if kcal >= 1 { parts.append(String(localized: "\(Int(kcal.rounded())) kcal")) }
+        return parts.joined(separator: " \u{00B7} ")
     }
 
     var body: some View {
@@ -60,25 +79,39 @@ struct QuietLiveWorkoutView: View {
             } trailing: {
                 QuietTextButton(title: String(localized: "Hide"), action: onClose)
             }
-            QuietHero(label: String(localized: "Heart rate"), accent: Quiet.amber,
-                      value: model.bpm.map { "\($0)" } ?? "\u{2013}",
-                      unit: model.bpm == nil ? nil : "bpm", size: 160)
-                .padding(.top, 40)
-            QuietSentence(text: sentence)
-                .padding(.top, 16)
-            if trace.count >= 2 {
-                VStack(alignment: .leading, spacing: 8) {
-                    QuietLineChart(values: trace, band: zoneBand, accent: Quiet.amber, height: 84,
-                                   description: String(localized: "Heart rate through this session so far."))
-                    QuietChartCaption(left: String(localized: "Start"),
-                                      right: zoneBand.map {
-                                          String(localized: "Zone \(zone), \(Int($0.lowerBound.rounded())) to \(Int($0.upperBound.rounded()))")
-                                      })
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    QuietHero(label: String(localized: "Heart rate"), accent: Quiet.amber,
+                              value: model.bpm.map { "\($0)" } ?? "\u{2013}",
+                              unit: model.bpm == nil ? nil : "bpm", size: 128)
+                        .padding(.top, 20)
+                    QuietSentence(text: sentence)
+                        .padding(.top, 16)
+                    if trace.count >= 2 {
+                        VStack(alignment: .leading, spacing: 8) {
+                            QuietLineChart(values: trace, band: zoneBand, accent: Quiet.amber, height: 84,
+                                           description: String(localized: "Heart rate through this session so far."))
+                            QuietChartCaption(left: String(localized: "Start"),
+                                              right: zoneBand.map {
+                                                  String(localized: "Zone \(zone), \(Int($0.lowerBound.rounded())) to \(Int($0.upperBound.rounded()))")
+                                              })
+                        }
+                        .padding(.top, 26)
+                    }
+                    QuietSectionLabel(text: String(localized: "Time in zones"))
+                        .padding(.top, Quiet.blockGap)
+                    QuietZoneBars(seconds: zoneSeconds, zoneSet: zoneSet, current: zone >= 1 ? zone : nil)
                 }
-                .padding(.top, 30)
+                .padding(.bottom, 20)
             }
-            Spacer(minLength: 24)
             strip
+            if !peakAndEnergy.isEmpty {
+                Text(peakAndEnergy)
+                    .font(QuietType.caption)
+                    .foregroundStyle(Quiet.textSecondary)
+                    .monospacedDigit()
+                    .padding(.top, 10)
+            }
             HStack(spacing: 12) {
                 QuietSecondaryButton(title: workout?.isPaused == true ? String(localized: "Resume")
                                                                       : String(localized: "Pause")) {

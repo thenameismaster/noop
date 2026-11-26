@@ -1,11 +1,16 @@
 import SwiftUI
 import StrandAnalytics
+import WhoopProtocol
 import WhoopStore
 
 // MARK: - Quiet · Train
 //
 // One number (strain so far), one sentence, one drawing (today's strain on its scale with the target
-// marked), then the most recent sessions and the one action: start a workout.
+// marked), then today's time in each heart rate zone, the most recent sessions and the one action:
+// start a workout.
+//
+// Exercise nobody pressed Start for is not lost. The day's zones count it either way, and a sustained
+// stretch of raised heart rate is offered back as a session to save or wave away.
 
 /// One recent session, ready to draw.
 private struct QuietSession: Identifiable {
@@ -32,6 +37,11 @@ struct QuietTrainView: View {
     @State private var stepsText: String?
     @State private var detail: QuietSession?
     @State private var showLog = false
+    /// Seconds in zones 1 to 5 today, from the whole day's heart rate.
+    @State private var zoneSeconds: [Double] = []
+    /// A stretch of raised heart rate that looks like a workout nobody started.
+    @State private var suggestion: DetectedWorkout?
+    @State private var savingSuggestion = false
 
     private var distanceSystem: UnitSystem {
         UnitPrefs.resolveDistance(system: UnitSystem(rawValue: unitSystemRaw) ?? .metric, override: distanceRaw)
@@ -65,6 +75,17 @@ struct QuietTrainView: View {
                            description: gaugeDescription(strain))
                     .padding(.top, Quiet.blockGap)
             }
+            if let suggestion {
+                suggestionBlock(suggestion)
+                    .padding(.top, Quiet.blockGap)
+            }
+            if zoneSeconds.reduce(0, +) >= 60 {
+                VStack(alignment: .leading, spacing: 0) {
+                    QuietSectionLabel(text: String(localized: "Zones today"))
+                    QuietZoneBars(seconds: zoneSeconds, zoneSet: profile.hrZoneSet)
+                }
+                .padding(.top, Quiet.blockGap)
+            }
             if !sessions.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     QuietSectionLabel(text: String(localized: "Recent"))
@@ -85,13 +106,17 @@ struct QuietTrainView: View {
                 .padding(.top, Quiet.blockGap)
             }
             Spacer(minLength: 24)
-            QuietTrainActions(onLog: { showLog = true })
+            QuietTrainActions(onLog: { showLog = true }, onFinished: { row in
+                // Let the live screen finish closing, then show what was just recorded.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { detail = session(row) }
+                Task { await load() }
+            })
                 .padding(.bottom, 12)
         }
         .task(id: repo.refreshSeq) { await load() }
         .sheet(item: $detail) { session in
             NavigationStack {
-                LedgerWorkoutDetailView(row: session.row)
+                QuietWorkoutDetailView(row: session.row)
                     .environmentObject(repo)
                     .environmentObject(profile)
             }
@@ -119,18 +144,59 @@ struct QuietTrainView: View {
         return String(localized: "Strain today is \(value) on a scale of 0 to 21. Your target is \(Int(target.lowerBound)) to \(Int(target.upperBound)).")
     }
 
+    // MARK: A workout nobody started
+
+    private func suggestionBlock(_ found: DetectedWorkout) -> some View {
+        let at = Date(timeIntervalSince1970: TimeInterval(found.startSec))
+        let time = at.formatted(.dateTime.hour().minute())
+        let day = Calendar.current.isDateInToday(at) ? String(localized: "today")
+            : Calendar.current.isDateInYesterday(at) ? String(localized: "yesterday")
+            : at.formatted(.dateTime.weekday(.wide))
+        return VStack(alignment: .leading, spacing: 0) {
+            QuietRule()
+            QuietSentence(text: String(localized: "Looks like \(found.durationMin) min of exercise \(day) at \(time), averaging \(found.avgBpm) bpm."),
+                          font: QuietType.aside)
+                .padding(.top, 14)
+            HStack(spacing: 20) {
+                QuietTextButton(title: String(localized: "Save as a workout"), tint: Quiet.amber) { save(found) }
+                    .disabled(savingSuggestion)
+                QuietTextButton(title: String(localized: "Not a workout")) {
+                    repo.dismissDetectedSuggestion(found)
+                    suggestion = nil
+                }
+                .disabled(savingSuggestion)
+            }
+        }
+    }
+
+    private func save(_ found: DetectedWorkout) {
+        savingSuggestion = true
+        Task {
+            _ = await repo.saveDetectedWorkout(found)
+            await repo.refresh()
+            await intelligence.analyzeRecent()
+            await load()
+            savingSuggestion = false
+            // Open what was just saved, zones and all.
+            if let saved = sessions.first(where: { abs($0.row.startTs - found.startSec) <= 60 }) { detail = saved }
+        }
+    }
+
+    private func session(_ row: WorkoutRow) -> QuietSession {
+        QuietSession(id: row.startTs, row: row, title: WorkoutSource.displaySport(row.sport),
+                     subtitle: subtitle(row), strainText: QuietData.strainText(row.strain))
+    }
+
     private func load() async {
-        effort100 = await QuietData.strainToday(repo: repo, profile: profile).effort100
+        let today = await QuietData.strainToday(repo: repo, profile: profile)
+        effort100 = today.effort100
+        zoneSeconds = HRZones.timeInZone(today.samples, zoneSet: profile.hrZoneSet).seconds
+        suggestion = await repo.autoDetectCandidate()
         // The target follows the recovery Today shows: today's score, else the last scored night.
         recovery = repo.today?.recovery ?? Repository.widgetAnchor(days: repo.days)?.recovery
 
         let rows = await repo.workoutRows(days: 14)
-        sessions = rows.sorted { $0.startTs > $1.startTs }.prefix(3).map { row in
-            QuietSession(id: row.startTs, row: row,
-                         title: WorkoutSource.displaySport(row.sport),
-                         subtitle: subtitle(row),
-                         strainText: QuietData.strainText(row.strain))
-        }
+        sessions = rows.sorted { $0.startTs > $1.startTs }.prefix(5).map(session)
         let todayKey = repo.today?.day ?? Repository.logicalDayKey(Date())
         stepsText = await QuietData.steps(repo: repo, dayKey: todayKey).map(QuietData.whole)
     }
@@ -162,6 +228,8 @@ private struct QuietTrainActions: View {
     @EnvironmentObject private var live: LiveState
     @EnvironmentObject private var profile: ProfileStore
     var onLog: () -> Void
+    /// Called once a recorded session has been saved, with its row.
+    var onFinished: (WorkoutRow) -> Void
 
     @State private var showStartSport = false
     @State private var showLive = false
@@ -187,6 +255,9 @@ private struct QuietTrainActions: View {
             } else {
                 showLive = false
             }
+        }
+        .onChange(of: model.lastWorkout?.startTs) { _, _ in
+            if let row = model.lastWorkout, model.activeWorkout == nil { onFinished(row) }
         }
         .workoutSelectionCover(isPresented: $showStartSport) {
             StartWorkoutSheet { name in model.startWorkout(sport: name) }

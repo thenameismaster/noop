@@ -160,6 +160,30 @@ final class QuietInsightTests: XCTestCase {
         XCTAssertEqual(QuietNudges.pick(inputs)?.kind, .foodGap)
     }
 
+    // MARK: Zones
+
+    func testZoneSentenceNamesTheMainZoneAndTheHardMinutes() {
+        XCTAssertEqual(QuietVoice.zones(seconds: [300, 600, 1500, 240, 120]),
+                       "Mostly zone 3, with 6 min in zone 4 and above.")
+        XCTAssertEqual(QuietVoice.zones(seconds: [300, 900, 0, 0, 0]), "Mostly zone 2.")
+        XCTAssertEqual(QuietVoice.zones(seconds: [0, 0, 60, 900, 0]), "Mostly zone 4.")
+        XCTAssertEqual(QuietVoice.zones(seconds: [10, 0, 0, 0, 0]), "No time in your heart rate zones.")
+    }
+
+    func testZoneTimeReadsShortAndLong() {
+        XCTAssertEqual(QuietVoice.zoneTime(0), "\u{2013}")
+        XCTAssertEqual(QuietVoice.zoneTime(40), "under 1 min")
+        XCTAssertEqual(QuietVoice.zoneTime(725), "12 min")
+        XCTAssertEqual(QuietVoice.zoneTime(4500), "1h 15m")
+    }
+
+    func testLiveSentenceTellsNoReadingFromAnEasyOne() {
+        XCTAssertEqual(QuietVoice.live(zone: 0, trend: .steady, paused: false, hasHeartRate: false),
+                       "Waiting for your heart rate.")
+        XCTAssertEqual(QuietVoice.live(zone: 0, trend: .steady, paused: false), "Below zone 1. Warming up.")
+        XCTAssertEqual(QuietVoice.live(zone: 3, trend: .climbing, paused: false), "Zone 3. Climbing.")
+    }
+
     // MARK: Burned so far
 
     func testBurnedCountsUpThroughTheDay() {

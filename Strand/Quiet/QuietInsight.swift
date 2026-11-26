@@ -279,14 +279,40 @@ enum QuietVoice {
         return .steady
     }
 
-    static func live(zone: Int, trend: LiveTrend, paused: Bool) -> String {
+    static func live(zone: Int, trend: LiveTrend, paused: Bool, hasHeartRate: Bool = true) -> String {
         if paused { return String(localized: "Paused.") }
-        guard zone >= 1 else { return String(localized: "Warming up.") }
+        // No reading is not the same as an easy one: say which.
+        guard hasHeartRate else { return String(localized: "Waiting for your heart rate.") }
+        guard zone >= 1 else { return String(localized: "Below zone 1. Warming up.") }
         switch trend {
         case .steady: return String(localized: "Zone \(zone). Holding steady.")
         case .climbing: return String(localized: "Zone \(zone). Climbing.")
         case .easing: return String(localized: "Zone \(zone). Easing off.")
         }
+    }
+
+    // MARK: Zones
+
+    /// Where a session's (or a day's) time went, from seconds in zones 1 to 5: the zone most time was
+    /// spent in, and the hard minutes when they are worth naming.
+    static func zones(seconds: [Double]) -> String {
+        guard seconds.count == 5, seconds.reduce(0, +) >= 60,
+              let top = seconds.indices.max(by: { seconds[$0] < seconds[$1] }) else {
+            return String(localized: "No time in your heart rate zones.")
+        }
+        let hardMinutes = Int(((seconds[3] + seconds[4]) / 60).rounded())
+        if top < 3, hardMinutes >= 1 {
+            return String(localized: "Mostly zone \(top + 1), with \(hardMinutes) min in zone 4 and above.")
+        }
+        return String(localized: "Mostly zone \(top + 1).")
+    }
+
+    /// Time for a zone row: "12 min", "under 1 min", or a dash for none.
+    static func zoneTime(_ seconds: Double) -> String {
+        if seconds < 1 { return "\u{2013}" }
+        if seconds < 60 { return String(localized: "under 1 min") }
+        let minutes = Int((seconds / 60).rounded())
+        return minutes >= 60 ? duration(Double(minutes)) : String(localized: "\(minutes) min")
     }
 
     // MARK: Fuel
